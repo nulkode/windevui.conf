@@ -242,9 +242,8 @@ $Catalog = @{
 
     # Community Extras (strictly separate from Microsoft upstream packages)
     ExtraPackages = @(
-        @{ Id = 'Bun';                    Name = 'Bun';                                   Group = 'Community Extras (Not in Upstream)'; Desc = 'Oven-sh.Bun -- Fast all-in-one JavaScript/TypeScript runtime & bundler';      Default = $true;  MsFull = $false; MsStd = $false }
-        @{ Id = 'Flutter';                Name = 'Flutter SDK';                           Group = 'Community Extras (Not in Upstream)'; Desc = 'Google.Flutter -- Cross-platform UI toolkit (Android/iOS/Web/Desktop)';       Default = $false; MsFull = $false; MsStd = $false; Large = $true }
-        @{ Id = 'VisualStudioBuildTools'; Name = 'Visual Studio Installer & Build Tools'; Group = 'Community Extras (Not in Upstream)'; Desc = 'Microsoft.VisualStudio.2022.BuildTools -- Standalone VS Installer / MSVC';    Default = $false; MsFull = $false; MsStd = $false; Large = $true }
+        @{ Id = 'Bun';     Name = 'Bun';         Group = 'Community Extras (Not in Upstream)'; Desc = 'Oven-sh.Bun -- Fast all-in-one JavaScript/TypeScript runtime & bundler'; Default = $true;  MsFull = $false; MsStd = $false }
+        @{ Id = 'Flutter'; Name = 'Flutter SDK'; Group = 'Community Extras (Not in Upstream)'; Desc = 'Google.Flutter -- Cross-platform UI toolkit (Android/iOS/Web/Desktop)';  Default = $false; MsFull = $false; MsStd = $false; Large = $true }
     )
 
     VisualStudioComponents = @(
@@ -473,12 +472,6 @@ $WorkloadCards = @(
         Default = $false
         ExtraPackages = @('Flutter')
         VSCodeExtensions = @('Dart-Code.dart-code', 'Dart-Code.flutter')
-    }
-    @{
-        Id = 'wl_vs_installer'; Group = 'Community Extras (Not in Upstream)'; Name = 'Visual Studio Installer & Build Tools'; Logo = 'Logo_VisualStudio'; IsExtra = $true
-        Desc = 'Installs the standalone Visual Studio Installer & Build Tools without the full IDE.'
-        Default = $false
-        ExtraPackages = @('VisualStudioBuildTools')
     }
 )
 
@@ -1658,7 +1651,7 @@ function Update-SummaryPanel {
         if ($sel.Wsl.Count -gt 0) {
             $NoticesHost.Children.Add((New-FluentInfoBar -Message 'WSL selected: 1 automatic reboot may occur. Setup resumes automatically after sign-in.')) | Out-Null
         }
-        if (($sel.Packages -contains 'VisualStudioCommunity') -or ($sel.ExtraPackages -contains 'VisualStudioBuildTools')) {
+        if ($sel.Packages -contains 'VisualStudioCommunity') {
             $NoticesHost.Children.Add((New-FluentInfoBar -Message 'Visual Studio selected: multi-GB download. Close Visual Studio before running.')) | Out-Null
         }
         if ($sel.VisualStudioComponents.Count -gt 0 -and -not ($sel.Packages -contains 'VisualStudioCommunity')) {

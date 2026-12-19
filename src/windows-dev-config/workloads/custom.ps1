@@ -111,7 +111,7 @@ if (($Action -ne 'Uninstall' -and $packages.Count -gt 0) -or ($Action -eq 'Unins
     $phases += $pkgPhase
 }
 
-# Community/Extra packages (Bun, Flutter, Visual Studio Build Tools) & Classic Context Menu
+# Community/Extra packages (Bun, Flutter) & Classic Context Menu
 $customPreSteps = @()
 foreach ($ep in $extraPackages) { $customPreSteps += $ep }
 foreach ($ee in $explorerExtras) { $customPreSteps += $ee }

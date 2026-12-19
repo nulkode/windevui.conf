@@ -24,7 +24,7 @@ irm https://raw.githubusercontent.com/nulkode/windevui.conf/main/src/windows-dev
 - **Genuine WinUI 3 Fluent UI on fresh Windows 11 (PS 5.1 & PS 7+)**: Automatically downloads and caches the single standalone [`WPF-UI 3.0.5`](https://github.com/lepoco/wpfui) DLL (MIT, SHA-256 verified, zero transitive dependencies) from NuGet -- giving real `FluentWindow`, Mica backdrop, integrated `TitleBar`, `TextBox` with search icon & clear button, `InfoBar`, `Badge`, and styled `CheckBox`/`RadioButton`/`ComboBox`/`TabControl`/`ScrollBar`.
 - **Authentic Official Brand SVGs**: All 27 workload & tool logos in [`src/windows-dev-config/assets/icons/`](src/windows-dev-config/assets/icons/) are genuine upstream brand SVGs (Devicon, Simple Icons, Microsoft WindowsAppSDK, Foundry Local, llama.cpp, .NET Brand, etc.) mechanically converted into WPF `DrawingImage` resources ([`ATTRIBUTIONS.md`](src/windows-dev-config/assets/icons/ATTRIBUTIONS.md)).
 - **100% Granular Coverage of `WindowsDeveloperConfig`**:
-  - **Workloads**: Core Workstation, all upstream Languages & Runtimes, Windows Desktop (WinUI 3, WinForms, WinAppCLI), WSL + Ubuntu & WSL Comfort Shell, all Local AI & GPU workloads (Local AI, PyTorch, CUDA, ROCm, Intel AI, Ollama, llama.cpp, Foundry Local), plus clearly separated **Community Extras** (**Bun**, **Flutter SDK**, **Visual Studio Installer & Build Tools**).
+  - **Workloads**: Core Workstation, all upstream Languages & Runtimes, Windows Desktop (WinUI 3, WinForms, WinAppCLI), WSL + Ubuntu & WSL Comfort Shell, all Local AI & GPU workloads (Local AI, PyTorch, CUDA, ROCm, Intel AI, Ollama, llama.cpp, Foundry Local), plus clearly separated **Community Extras** (**Bun**, **Flutter SDK**).
   - **Individual Components**: Searchable checklist with live two-way sync back to Workload cards and shared-component protection.
   - **Windows Settings**: Every `HKLM`/`HKCU`/Policy tweak toggleable individually, plus **Classic Windows 10 right-click context menu** in Community Extra Tweaks.
   - **Terminal & WSL**: Cascadia Nerd Fonts, Dark Mode, PowerShell 7 profile, GitHub Copilot extras, WSL + Ubuntu, and WSL Comfort Shell options.
@@ -35,6 +35,6 @@ irm https://raw.githubusercontent.com/nulkode/windevui.conf/main/src/windows-dev
 Additive files only:
 - `src/windows-dev-config/installer-ui.ps1` -- WinUI 3 Fluent WPF UI (`WPF-UI 3.0.5`)
 - `src/windows-dev-config/workloads/custom.ps1` -- Dynamic workload orchestrating upstream Microsoft steps with granular Install & Uninstall step mapping
-- `src/windows-dev-config/steps/custom-extras.ps1` -- Strictly separated Community Extras (`Bun`, `Flutter`, `VisualStudioBuildTools`, `ClassicContextMenu`, `WslComfortShell`, `AiScenarios`)
+- `src/windows-dev-config/steps/custom-extras.ps1` -- Strictly separated Community Extras (`Bun`, `Flutter`, `ClassicContextMenu`, `WslComfortShell`, `AiScenarios`)
 - `src/windows-dev-config/setup-gui.ps1` -- One-liner & local launcher
 - `src/windows-dev-config/assets/icons/` + `assets/icons-wpf.xaml` -- Authentic official brand SVGs and WPF resource dictionary

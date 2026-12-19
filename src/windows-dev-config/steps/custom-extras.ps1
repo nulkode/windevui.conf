@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-  Community/Extra opt-in steps for windevui.conf (Bun, Flutter, Visual Studio Build Tools,
+  Community/Extra opt-in steps for windevui.conf (Bun, Flutter,
   Classic Windows 10 Context Menu, WSL Comfort Shell, and Local AI scenarios) kept completely
   separate from Microsoft's upstream step files.
 #>
@@ -78,9 +78,6 @@ function Invoke-CustomExtrasPhase {
             New-DevConfigStep -Name 'Flutter' -Description 'Uninstall Flutter (Google.Flutter)' -BestEffort `
                 -Check { Invoke-DevConfigPackageCleanup -Ids @('Google.Flutter') -CheckOnly } `
                 -Apply { Invoke-DevConfigPackageCleanup -Ids @('Google.Flutter') }
-            New-DevConfigStep -Name 'VisualStudioBuildTools' -Description 'Uninstall Visual Studio Build Tools' -BestEffort `
-                -Check { Invoke-DevConfigPackageCleanup -Ids @('Microsoft.VisualStudio.2022.BuildTools') -CheckOnly } `
-                -Apply { Invoke-DevConfigPackageCleanup -Ids @('Microsoft.VisualStudio.2022.BuildTools') }
             New-DevConfigStep -Name 'ClassicContextMenu' -Description 'Restore Windows 11 modern right-click context menu' -BestEffort `
                 -Check { -not (Test-Path -LiteralPath $Script:CustomClassicContextMenuRoot) } `
                 -Apply { Remove-CustomClassicContextMenu }
@@ -91,8 +88,7 @@ function Invoke-CustomExtrasPhase {
 
     $needsWinget = (-not $Script:DevConfigPhaseSteps) -or
         ($Script:DevConfigPhaseSteps -contains 'Bun') -or
-        ($Script:DevConfigPhaseSteps -contains 'Flutter') -or
-        ($Script:DevConfigPhaseSteps -contains 'VisualStudioBuildTools')
+        ($Script:DevConfigPhaseSteps -contains 'Flutter')
 
     if ($needsWinget) {
         if (-not $Script:DevConfigResumed) {
@@ -120,13 +116,6 @@ function Invoke-CustomExtrasPhase {
                 Write-Host '  (Large download -- several quiet minutes here are normal.)' -ForegroundColor DarkGray
                 Install-DevConfigWingetPackage -Id 'Google.Flutter'
                 Wait-DevConfigWingetPackageSettled -Id 'Google.Flutter' -AnyVersion
-            }
-        New-DevConfigStep -Name 'VisualStudioBuildTools' -Description 'winget install Microsoft.VisualStudio.2022.BuildTools (Visual Studio Installer + Build Tools)' -BestEffort `
-            -Check { Test-DevConfigWingetPackageInstalled -Id 'Microsoft.VisualStudio.2022.BuildTools' -AnyVersion } `
-            -Apply {
-                Write-Host '  (Large download -- several quiet minutes here are normal.)' -ForegroundColor DarkGray
-                Install-DevConfigWingetPackage -Id 'Microsoft.VisualStudio.2022.BuildTools'
-                Wait-DevConfigWingetPackageSettled -Id 'Microsoft.VisualStudio.2022.BuildTools' -AnyVersion
             }
         New-DevConfigStep -Name 'ClassicContextMenu' -Description 'Enable classic Windows 10 right-click context menu' -BestEffort `
             -Check { Test-CustomClassicContextMenu } `
