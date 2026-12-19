@@ -59,6 +59,35 @@ function Get-RealPwshPath {
     return $null
 }
 
+function Get-PersistentLogsDir {
+    $dir = Join-Path $env:LOCALAPPDATA 'windevui.conf\logs'
+    if (-not (Test-Path -LiteralPath $dir)) {
+        New-Item -ItemType Directory -Path $dir -Force | Out-Null
+    }
+    return $dir
+}
+
+function Sync-DevConfigLogsToArchive {
+    $logsDir = Get-PersistentLogsDir
+    $liveLog = Join-Path $ScriptDir 'custom-log.txt'
+    if (Test-Path -LiteralPath $liveLog -PathType Leaf) {
+        $item = Get-Item -LiteralPath $liveLog -ErrorAction SilentlyContinue
+        if ($item -and $item.Length -gt 0) {
+            $stamp = $item.LastWriteTime.ToString('yyyyMMdd-HHmmss')
+            $archived = Join-Path $logsDir "custom-log-$stamp.txt"
+            if (-not (Test-Path -LiteralPath $archived)) {
+                Copy-Item -LiteralPath $liveLog -Destination $archived -Force -ErrorAction SilentlyContinue
+            }
+            Copy-Item -LiteralPath $liveLog -Destination (Join-Path $logsDir 'latest.txt') -Force -ErrorAction SilentlyContinue
+            return $liveLog
+        }
+    }
+    $latestArchived = Get-ChildItem -LiteralPath $logsDir -Filter '*.txt' -File -ErrorAction SilentlyContinue |
+        Sort-Object LastWriteTime -Descending | Select-Object -First 1
+    if ($latestArchived) { return $latestArchived.FullName }
+    return $null
+}
+
 function Invoke-DevConfigCustomRun {
     param(
         [Parameter(Mandatory)] [string] $SelectionPath,
@@ -67,6 +96,8 @@ function Invoke-DevConfigCustomRun {
     if ($SelectionPath -ne $DefaultSelectionPath) {
         Copy-Item -LiteralPath $SelectionPath -Destination $DefaultSelectionPath -Force
     }
+    # Preserve any prior run's log in %LOCALAPPDATA%\windevui.conf\logs before starting a new run.
+    $null = Sync-DevConfigLogsToArchive
     $winPs = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
     $shellExe = if ($RunAction -eq 'Uninstall') {
         $winPs
@@ -242,8 +273,8 @@ $Catalog = @{
 
     # Community Extras (strictly separate from Microsoft upstream packages)
     ExtraPackages = @(
-        @{ Id = 'Bun';     Name = 'Bun';         Group = 'Community Extras (Not in Upstream)'; Desc = 'Oven-sh.Bun -- Fast all-in-one JavaScript/TypeScript runtime & bundler'; Default = $true;  MsFull = $false; MsStd = $false }
-        @{ Id = 'Flutter'; Name = 'Flutter SDK'; Group = 'Community Extras (Not in Upstream)'; Desc = 'Google.Flutter -- Cross-platform UI toolkit (Android/iOS/Web/Desktop)';  Default = $false; MsFull = $false; MsStd = $false; Large = $true }
+        @{ Id = 'Bun';     Name = 'Bun';         Group = 'Community Extras (Not in Upstream)'; Desc = 'Official Bun Windows installer (bun.sh/install.ps1) -- JS/TS runtime & bundler'; Default = $true;  MsFull = $false; MsStd = $false }
+        @{ Id = 'Flutter'; Name = 'Flutter SDK'; Group = 'Community Extras (Not in Upstream)'; Desc = 'Official Google Flutter stable SDK (%LOCALAPPDATA%\flutter + PATH)';             Default = $false; MsFull = $false; MsStd = $false; Large = $true }
     )
 
     VisualStudioComponents = @(
@@ -468,7 +499,7 @@ $WorkloadCards = @(
     }
     @{
         Id = 'wl_flutter'; Group = 'Community Extras (Not in Upstream)'; Name = 'Flutter SDK'; Logo = 'Logo_Flutter'; IsExtra = $true
-        Desc = 'Google.Flutter SDK via WinGet plus Dart & Flutter VS Code extensions.'
+        Desc = 'Official Google Flutter stable SDK (%LOCALAPPDATA%\flutter) plus Dart & Flutter VS Code extensions.'
         Default = $false
         ExtraPackages = @('Flutter')
         VSCodeExtensions = @('Dart-Code.dart-code', 'Dart-Code.flutter')
@@ -686,6 +717,11 @@ $WorkloadCards = @(
                            Foreground="{DynamicResource TextFillColorSecondaryBrush}"
                            Text="Ready -- zero upstream files modified."/>
                 <StackPanel Grid.Column="1" Orientation="Horizontal">
+                    <ui:Button x:Name="LogsBtn" Content="Open Logs" Appearance="Secondary" Margin="0,0,10,0">
+                        <ui:Button.Icon>
+                            <ui:SymbolIcon Symbol="DocumentText24"/>
+                        </ui:Button.Icon>
+                    </ui:Button>
                     <ui:Button x:Name="CancelBtn" Content="Cancel" Appearance="Secondary" Margin="0,0,10,0" MinWidth="92"/>
                     <ui:Button x:Name="InstallBtn" Content="Install" Appearance="Primary" MinWidth="136">
                         <ui:Button.Icon>
@@ -721,6 +757,7 @@ $StatAi              = $Window.FindName('StatAi')
 $ModeInstallRadio    = $Window.FindName('ModeInstallRadio')
 $ModeUninstallRadio  = $Window.FindName('ModeUninstallRadio')
 $FooterStatus        = $Window.FindName('FooterStatus')
+$LogsBtn             = $Window.FindName('LogsBtn')
 $CancelBtn           = $Window.FindName('CancelBtn')
 $InstallBtn          = $Window.FindName('InstallBtn')
 
@@ -1735,6 +1772,18 @@ $ImportBtn.Add_Click({
         } catch {
             [System.Windows.MessageBox]::Show("Could not load JSON config:`n$($_.Exception.Message)", 'windevui.conf', 'OK', 'Error') | Out-Null
         }
+    }
+})
+
+$LogsBtn.Add_Click({
+    $latestLog = Sync-DevConfigLogsToArchive
+    $logsDir = Get-PersistentLogsDir
+    if ($latestLog -and (Test-Path -LiteralPath $latestLog -PathType Leaf)) {
+        Start-Process -FilePath 'notepad.exe' -ArgumentList (Format-ProcessArgument $latestLog)
+        $FooterStatus.Text = "Opened log: $latestLog (archived in $logsDir)"
+    } else {
+        Start-Process -FilePath 'explorer.exe' -ArgumentList (Format-ProcessArgument $logsDir)
+        $FooterStatus.Text = "No run logs yet. Logs will be saved in $logsDir"
     }
 })
 

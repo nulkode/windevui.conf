@@ -76,7 +76,22 @@ if (-not $localUi -or -not (Test-Path -LiteralPath $localUi)) {
         }
 
         New-Item -ItemType Directory -Path $installBase -Force | Out-Null
-        # Replace only src\, preserving cached lib\ (WPF-UI DLL) and completion stamps.
+        # Archive any existing run logs before refreshing src\ so logs are never lost.
+        $wdcOld = Join-Path $srcDest 'windows-dev-config'
+        if (Test-Path -LiteralPath $wdcOld) {
+            $logsDir = Join-Path $installBase 'logs'
+            $oldLogs = @(Get-ChildItem -LiteralPath $wdcOld -Filter '*-log.txt' -File -ErrorAction SilentlyContinue)
+            if ($oldLogs.Count -gt 0) {
+                New-Item -ItemType Directory -Path $logsDir -Force | Out-Null
+                foreach ($logFile in $oldLogs) {
+                    $stamp = $logFile.LastWriteTime.ToString('yyyyMMdd-HHmmss')
+                    $destName = "$($logFile.BaseName)-$stamp.txt"
+                    Copy-Item -LiteralPath $logFile.FullName -Destination (Join-Path $logsDir $destName) -Force -ErrorAction SilentlyContinue
+                    Copy-Item -LiteralPath $logFile.FullName -Destination (Join-Path $logsDir 'latest.txt') -Force -ErrorAction SilentlyContinue
+                }
+            }
+        }
+        # Replace only src\, preserving cached lib\, logs\, and completion stamps.
         if (Test-Path -LiteralPath $srcDest) {
             Remove-Item -LiteralPath $srcDest -Recurse -Force
         }
