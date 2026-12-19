@@ -843,7 +843,7 @@ function New-FluentBadge {
         [Wpf.Ui.Controls.ControlAppearance] $Appearance = [Wpf.Ui.Controls.ControlAppearance]::Secondary
     )
     $badge = [Wpf.Ui.Controls.Badge]::new()
-    $badge.Value = $Text
+    $badge.Content = $Text
     $badge.Appearance = $Appearance
     $badge.VerticalAlignment = 'Center'
     $badge.Margin = [System.Windows.Thickness]::new(10, 0, 0, 0)
