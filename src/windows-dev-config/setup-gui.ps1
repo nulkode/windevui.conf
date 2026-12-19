@@ -3,7 +3,7 @@
   Launcher for windevui.conf (works both from a local clone and via irm | iex).
 
 .EXAMPLE
-  # One-liner on any Windows 11 machine:
+  # One-liner on any fresh Windows 11 machine (works in Windows PowerShell 5.1 or PowerShell 7):
   irm https://raw.githubusercontent.com/nulkode/windevui.conf/main/src/windows-dev-config/setup-gui.ps1 | iex
 
 .EXAMPLE
@@ -22,6 +22,31 @@ param(
 
 $ErrorActionPreference = 'Stop'
 
+function Format-LauncherArgument {
+    param([Parameter(Mandatory)] [AllowEmptyString()] [string] $Value)
+    if ($Value -eq '') { return '""' }
+    if ($Value -notmatch '[\s"]') { return $Value }
+    $escaped = $Value -replace '(\\*)"', '$1$1\"'
+    $escaped = $escaped -replace '(\\+)$', '$1$1'
+    return '"' + $escaped + '"'
+}
+
+function Get-RealPwshExe {
+    $candidates = @()
+    $cmd = Get-Command 'pwsh.exe' -CommandType Application -ErrorAction SilentlyContinue
+    if ($cmd) { $candidates += $cmd.Source }
+    if ($env:ProgramFiles) {
+        $candidates += (Join-Path $env:ProgramFiles 'PowerShell\7\pwsh.exe')
+    }
+    foreach ($p in ($candidates | Select-Object -Unique)) {
+        if ($p -and (Test-Path -LiteralPath $p -PathType Leaf)) {
+            $item = Get-Item -LiteralPath $p -ErrorAction SilentlyContinue
+            if ($item -and $item.Length -gt 0) { return $item.FullName }
+        }
+    }
+    return $null
+}
+
 # Resolve local installer-ui.ps1 when running from a clone.
 $localUi = if ($PSScriptRoot) { Join-Path $PSScriptRoot 'installer-ui.ps1' } else { $null }
 
@@ -29,41 +54,57 @@ if (-not $localUi -or -not (Test-Path -LiteralPath $localUi)) {
     [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
 
     $installBase = Join-Path $env:LOCALAPPDATA 'windevui.conf'
-    $zipPath = Join-Path $env:TEMP "windevui-$Ref.zip"
+    $srcDest     = Join-Path $installBase 'src'
+    $savedSel    = Join-Path $srcDest 'windows-dev-config\windevui-selection.json'
+    $selBackup   = $null
+    if (Test-Path -LiteralPath $savedSel -PathType Leaf) {
+        $selBackup = [System.IO.File]::ReadAllText($savedSel, [System.Text.Encoding]::UTF8)
+    }
+
+    $zipPath    = Join-Path $env:TEMP ("windevui-$Ref-" + [guid]::NewGuid().ToString('N') + '.zip')
     $extractTmp = Join-Path $env:TEMP ("windevui-extract-" + [guid]::NewGuid().ToString('N'))
 
     Write-Host "Downloading windevui.conf ($Repo @ $Ref)..." -ForegroundColor Cyan
     $zipUrl = "https://github.com/$Repo/archive/refs/heads/$Ref.zip"
-    Invoke-WebRequest -Uri $zipUrl -OutFile $zipPath -UseBasicParsing
+    try {
+        $ProgressPreference = 'SilentlyContinue'
+        Invoke-WebRequest -Uri $zipUrl -OutFile $zipPath -UseBasicParsing -TimeoutSec 120
+        Expand-Archive -LiteralPath $zipPath -DestinationPath $extractTmp -Force
+        $topDir = Get-ChildItem -LiteralPath $extractTmp -Directory | Select-Object -First 1
+        if (-not $topDir) {
+            throw 'Downloaded archive did not contain a repository folder.'
+        }
 
-    Expand-Archive -Path $zipPath -DestinationPath $extractTmp -Force
-    $topDir = Get-ChildItem -LiteralPath $extractTmp -Directory | Select-Object -First 1
-    if (-not $topDir) {
-        throw 'Downloaded archive did not contain a repository folder.'
+        New-Item -ItemType Directory -Path $installBase -Force | Out-Null
+        # Replace only src\, preserving cached lib\ (WPF-UI DLL) and completion stamps.
+        if (Test-Path -LiteralPath $srcDest) {
+            Remove-Item -LiteralPath $srcDest -Recurse -Force
+        }
+        Copy-Item -LiteralPath (Join-Path $topDir.FullName 'src') -Destination $installBase -Recurse -Force
+
+        if ($null -ne $selBackup) {
+            [System.IO.File]::WriteAllText($savedSel, $selBackup, [System.Text.UTF8Encoding]::new($false))
+        }
+    } finally {
+        Remove-Item -LiteralPath $zipPath -Force -ErrorAction SilentlyContinue
+        Remove-Item -LiteralPath $extractTmp -Recurse -Force -ErrorAction SilentlyContinue
     }
 
-    if (Test-Path -LiteralPath $installBase) {
-        Remove-Item -LiteralPath $installBase -Recurse -Force
-    }
-    New-Item -ItemType Directory -Path $installBase -Force | Out-Null
-    Copy-Item -Path (Join-Path $topDir.FullName 'src') -Destination $installBase -Recurse -Force
-
-    Remove-Item -LiteralPath $zipPath -Force -ErrorAction SilentlyContinue
-    Remove-Item -LiteralPath $extractTmp -Recurse -Force -ErrorAction SilentlyContinue
-
-    $localUi = Join-Path $installBase 'src\windows-dev-config\installer-ui.ps1'
+    $localUi = Join-Path $srcDest 'windows-dev-config\installer-ui.ps1'
 }
 
 if (-not (Test-Path -LiteralPath $localUi)) {
     throw "Could not locate installer-ui.ps1 at '$localUi'."
 }
 
-$pwshCmd = Get-Command 'pwsh.exe' -ErrorAction SilentlyContinue
-$shellExe = if ($pwshCmd) { $pwshCmd.Source } else { Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe' }
+$pwsh = Get-RealPwshExe
+$shellExe = if ($pwsh) { $pwsh } else { Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe' }
 
-$argsList = @('-NoProfile', '-STA', '-ExecutionPolicy', 'Bypass', '-File', $localUi, '-Action', $Action)
-if ($ConfigFile) { $argsList += @('-ConfigFile', $ConfigFile) }
-if ($Silent)     { $argsList += '-Silent' }
+$rawArgs = @('-NoProfile', '-STA', '-ExecutionPolicy', 'Bypass', '-File', $localUi, '-Action', $Action)
+if ($ConfigFile) { $rawArgs += @('-ConfigFile', $ConfigFile) }
+if ($Silent)     { $rawArgs += '-Silent' }
+
+$argString = ($rawArgs | ForEach-Object { Format-LauncherArgument $_ }) -join ' '
 
 Write-Host 'Launching windevui.conf...' -ForegroundColor Cyan
-Start-Process -FilePath $shellExe -ArgumentList $argsList -WorkingDirectory (Split-Path -Parent $localUi)
+Start-Process -FilePath $shellExe -ArgumentList $argString -WorkingDirectory (Split-Path -Parent $localUi)
