@@ -582,6 +582,9 @@ function Get-CustomAiScenarioSignature {
 }
 
 $Script:CustomWingetInitialized = $false
+# APPINSTALLER_CLI_ERROR_ADMIN_CONTEXT_ACTION_PROHIBITED (0x8A15007D):
+# WinGet 1.29+ blocks elevated processes from modifying user-scope/portable installs.
+$Script:CustomWingetAdminProhibited = -1978335107
 $Script:CustomWingetPackages = @(
     @{ Name = 'ClaudeCode'; DisplayName = 'Claude Code';  Id = 'Anthropic.ClaudeCode'; Large = $false }
     @{ Name = 'Codex';      DisplayName = 'Codex CLI';    Id = 'OpenAI.Codex';         Large = $false }
@@ -601,6 +604,127 @@ function Initialize-CustomWinget {
         Write-Host "  $Script:DevConfigWingetSourceFailure" -ForegroundColor Yellow
     }
     $Script:CustomWingetInitialized = $true
+}
+
+function Test-CustomWingetAdminProhibitedException {
+    param(
+        [AllowNull()] [Exception] $Exception
+    )
+    $current = $Exception
+    while ($null -ne $current) {
+        if ($current.HResult -eq $Script:CustomWingetAdminProhibited) {
+            return $true
+        }
+        $current = $current.InnerException
+    }
+    return $false
+}
+
+function Invoke-CustomWingetElevatedOperation {
+    param(
+        [Parameter(Mandatory)] [string] $Id,
+        [Parameter(Mandatory)] [ValidateSet('install', 'upgrade')] [string] $Operation
+    )
+
+    Invoke-DevConfigRetry -Name "winget $Operation $Id" -ShouldRetry {
+        param($Failure)
+        (-not $Script:DevConfigWingetSourceFailure) -and
+            (-not (Test-CustomWingetAdminProhibitedException -Exception $Failure.Exception))
+    } -ScriptBlock {
+        Invoke-DevConfigWingetSourceOperation -Name "winget $Operation $Id" -ScriptBlock {
+            if ($Script:DevConfigWinGetMode -eq 'Cli') {
+                $arguments = if ($Operation -eq 'upgrade') {
+                    Get-DevConfigWingetUpgradeArguments -Id $Id -DisableInteractivity
+                } else {
+                    Get-DevConfigWingetInstallArguments -Id $Id -DisableInteractivity
+                }
+                $r = Invoke-DevConfigWingetCli -Arguments $arguments
+                if ($r.ExitCode -ne 0 -and $r.ExitCode -ne $Script:DevConfigWingetNoUpgrade) {
+                    throw [Runtime.InteropServices.COMException]::new("winget $Operation $Id failed with exit code $($r.ExitCode)", $r.ExitCode)
+                }
+                return
+            }
+
+            $result = if ($Operation -eq 'upgrade') {
+                Update-WinGetPackage -Id $Id -Source winget -Mode Silent -MatchOption EqualsCaseInsensitive -ErrorAction Stop
+            } else {
+                Install-WinGetPackage -Id $Id -Source winget -Mode Silent -MatchOption EqualsCaseInsensitive -ErrorAction Stop
+            }
+            if (-not $result.Succeeded() -and $result.Status -ne 'NoApplicableUpgrade') {
+                throw [InvalidOperationException]::new("winget $Operation $Id failed: $($result.ErrorMessage())", $result.ExtendedErrorCode)
+            }
+        }
+    }
+}
+
+function Get-CustomWingetExePath {
+    $wingetCmd = Get-Command 'winget.exe' -CommandType Application -ErrorAction Stop | Select-Object -First 1
+    return $wingetCmd.Source
+}
+
+function Invoke-CustomWingetUnelevatedOperation {
+    param(
+        [Parameter(Mandatory)] [string] $Id,
+        [Parameter(Mandatory)] [ValidateSet('install', 'upgrade')] [string] $Operation
+    )
+
+    $wingetExe = Get-CustomWingetExePath
+    $arguments = if ($Operation -eq 'upgrade') {
+        Get-DevConfigWingetUpgradeArguments -Id $Id -DisableInteractivity
+    } else {
+        Get-DevConfigWingetInstallArguments -Id $Id -DisableInteractivity
+    }
+
+    Invoke-DevConfigWingetSourceOperation -Name "unelevated winget $Operation $Id" -ScriptBlock {
+        $result = Invoke-DevConfigUnelevatedCommand -FilePath $wingetExe -Arguments $arguments -TimeoutSeconds 1800
+        if ($null -eq $result.ExitCode -or ($result.ExitCode -ne 0 -and $result.ExitCode -ne $Script:DevConfigWingetNoUpgrade)) {
+            $detail = ([string]$result.Output).Trim()
+            $message = if ($detail) {
+                "unelevated winget $Operation $Id failed with exit code $($result.ExitCode): $detail"
+            } else {
+                "unelevated winget $Operation $Id failed with exit code $($result.ExitCode)"
+            }
+            $code = if ($null -ne $result.ExitCode) { [int]$result.ExitCode } else { 1 }
+            throw [Runtime.InteropServices.COMException]::new($message, $code)
+        }
+    }
+}
+
+function Ensure-CustomWingetPackage {
+    param(
+        [Parameter(Mandatory)] [string] $Id,
+        [switch] $Large
+    )
+
+    Initialize-CustomWinget
+    $state = Get-DevConfigWingetPackageState -Id $Id
+    if ($state.State -eq 'Current') {
+        return
+    }
+
+    $operation = switch ($state.State) {
+        'UpgradeAvailable' { 'upgrade' }
+        'Absent'           { 'install' }
+        default            { throw "Unknown WinGet package state '$($state.State)' for '$Id'." }
+    }
+
+    if ($Large) {
+        Write-Host '  (Large download -- several quiet minutes here are normal.)' -ForegroundColor DarkGray
+    }
+
+    try {
+        Invoke-CustomWingetElevatedOperation -Id $Id -Operation $operation
+    } catch {
+        if ((Test-CustomWingetAdminProhibitedException -Exception $_.Exception) -and (Test-DevConfigIsAdmin)) {
+            Write-Host "  WinGet prohibits elevated $operation for $Id (0x8A15007D); retrying in non-elevated user context..." -ForegroundColor Yellow
+            Invoke-CustomWingetUnelevatedOperation -Id $Id -Operation $operation
+        } else {
+            throw
+        }
+    }
+
+    Wait-DevConfigWingetPackageSettled -Id $Id
+    Update-DevConfigSessionPath
 }
 
 function Invoke-CustomExtrasPhase {
@@ -651,10 +775,7 @@ function Invoke-CustomExtrasPhase {
                 } `
                 -Apply {
                     param($Id, $Large)
-                    Initialize-CustomWinget
-                    if ($Large) { Write-Host '  (Large download -- several quiet minutes here are normal.)' -ForegroundColor DarkGray }
-                    Install-DevConfigWingetPackage -Id $Id
-                    Wait-DevConfigWingetPackageSettled -Id $Id
+                    Ensure-CustomWingetPackage -Id $Id -Large:$Large
                 } `
                 -ArgumentList @($pkg.Id, [bool]$pkg.Large)
         }

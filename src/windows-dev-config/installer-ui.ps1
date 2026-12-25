@@ -1,4 +1,4 @@
-﻿<#
+<#
 .SYNOPSIS
   windevui.conf -- Visual Studio Installer-style WinUI 3 Fluent GUI for Windows Developer Config.
 
@@ -271,6 +271,10 @@ function Write-Utf8NoBom {
     )
     [System.IO.File]::WriteAllText($Path, $Content, [System.Text.UTF8Encoding]::new($false))
 }
+
+. (Join-Path $ScriptDir 'steps\_windevui-compat.ps1')
+$Script:HostContext = Get-WindevuiHostContext
+$Script:ImportCompatibilityNotice = ''
 
 # ---------------------------------------------------------------------------
 # Catalog metadata (100% Microsoft WindowsDeveloperConfig + Community Extras)
@@ -1435,6 +1439,13 @@ function New-ItemRow {
         [bool] $Checked = $false,
         [bool] $IsCommunity = $false
     )
+    $compat = if ($Category -and $Id) {
+        Get-WindevuiItemCompatibility -Category $Category -Id $Id -HostContext $Script:HostContext
+    } else {
+        [pscustomobject]@{ Compatible = $true; Reason = ''; ShortReason = '' }
+    }
+    $isCompatible = [bool]$compat.Compatible
+
     $border = New-Object System.Windows.Controls.Border
     $border.SetResourceReference([System.Windows.Controls.Border]::BackgroundProperty, 'CardBackgroundFillColorDefaultBrush')
     $border.SetResourceReference([System.Windows.Controls.Border]::BorderBrushProperty, 'CardStrokeColorDefaultBrush')
@@ -1442,7 +1453,11 @@ function New-ItemRow {
     $border.CornerRadius = [System.Windows.CornerRadius]::new(8)
     $border.Padding = [System.Windows.Thickness]::new(12, 10, 12, 10)
     $border.Margin = [System.Windows.Thickness]::new(0, 0, 0, 6)
-    $border.Cursor = 'Hand'
+    $border.Cursor = if ($isCompatible) { 'Hand' } else { 'Arrow' }
+    if (-not $isCompatible) {
+        $border.Opacity = 0.55
+        $border.ToolTip = $compat.Reason
+    }
 
     $grid = New-Object System.Windows.Controls.Grid
     $c0 = New-Object System.Windows.Controls.ColumnDefinition; $c0.Width = [System.Windows.GridLength]::Auto
@@ -1454,7 +1469,8 @@ function New-ItemRow {
 
     # Native WPF-UI CheckBox with zero content (text lives in the Star column so TextWrapping always works).
     $cb = New-Object System.Windows.Controls.CheckBox
-    $cb.IsChecked = $Checked
+    $cb.IsChecked = ($isCompatible -and $Checked)
+    $cb.IsEnabled = $isCompatible
     $cb.MinWidth = 0
     $cb.VerticalAlignment = 'Center'
     $cb.Margin = [System.Windows.Thickness]::new(0, 0, 10, 0)
@@ -1470,7 +1486,7 @@ function New-ItemRow {
     $t1.TextWrapping = 'Wrap'
     $t1.SetResourceReference([System.Windows.Controls.TextBlock]::ForegroundProperty, 'TextFillColorPrimaryBrush')
     $t2 = New-Object System.Windows.Controls.TextBlock
-    $t2.Text = $Description
+    $t2.Text = if ($isCompatible) { $Description } else { "$Description (Unavailable on this PC: $($compat.Reason))" }
     $t2.FontSize = 12
     $t2.TextWrapping = 'Wrap'
     $t2.Margin = [System.Windows.Thickness]::new(0, 2, 0, 0)
@@ -1486,6 +1502,10 @@ function New-ItemRow {
     $originIcon = New-SourceOriginIcon -IsCommunity $IsCommunity -VerticalAlign 'Center' -HorizontalAlign 'Center'
     $originIcon.Margin = [System.Windows.Thickness]::new(10, 0, 0, 0)
     $metaStack.Children.Add($originIcon) | Out-Null
+    if (-not $isCompatible -and $compat.ShortReason) {
+        $compatPill = New-MetadataPill -Text ("Requires " + $compat.ShortReason) -Tone 'Caution'
+        $metaStack.Children.Add($compatPill) | Out-Null
+    }
     if ($BadgeText) {
         $pill = New-MetadataPill -Text $BadgeText -Tone $BadgeTone
         $metaStack.Children.Add($pill) | Out-Null
@@ -1498,11 +1518,15 @@ function New-ItemRow {
 
     $border.Add_MouseEnter({
         param($s, $e)
-        $s.SetResourceReference([System.Windows.Controls.Border]::BackgroundProperty, 'CardBackgroundFillColorSecondaryBrush')
+        if ($s.Tag.IsEnabled) {
+            $s.SetResourceReference([System.Windows.Controls.Border]::BackgroundProperty, 'CardBackgroundFillColorSecondaryBrush')
+        }
     })
     $border.Add_MouseLeave({
         param($s, $e)
-        $s.SetResourceReference([System.Windows.Controls.Border]::BackgroundProperty, 'CardBackgroundFillColorDefaultBrush')
+        if ($s.Tag.IsEnabled) {
+            $s.SetResourceReference([System.Windows.Controls.Border]::BackgroundProperty, 'CardBackgroundFillColorDefaultBrush')
+        }
     })
     $border.Add_MouseLeftButtonUp({
         param($s, $e)
@@ -1522,7 +1546,7 @@ function New-ItemRow {
     return [pscustomobject]@{
         Border   = $border
         CheckBox = $cb
-        Search   = "$Title $Description $Id $BadgeText".ToLowerInvariant()
+        Search   = "$Title $Description $Id $BadgeText $($compat.ShortReason)".ToLowerInvariant()
     }
 }
 
@@ -1542,6 +1566,9 @@ foreach ($grp in $workloadGroups) {
     $wrap.Orientation = 'Horizontal'
 
     foreach ($wl in ($WorkloadCards | Where-Object { $_.Group -eq $grp.Name })) {
+        $wlCompat = Get-WindevuiItemCompatibility -Category 'WorkloadCard' -Id $wl.Id -HostContext $Script:HostContext
+        $wlCompatible = [bool]$wlCompat.Compatible
+
         $card = New-Object System.Windows.Controls.Border
         $card.Width = 272
         $card.MinHeight = 114
@@ -1551,16 +1578,20 @@ foreach ($grp in $workloadGroups) {
         $card.SetResourceReference([System.Windows.Controls.Border]::BackgroundProperty, 'CardBackgroundFillColorDefaultBrush')
         $card.SetResourceReference([System.Windows.Controls.Border]::BorderBrushProperty, 'CardStrokeColorDefaultBrush')
         $card.BorderThickness = [System.Windows.Thickness]::new(1)
-        $card.Cursor = 'Hand'
+        $card.Cursor = if ($wlCompatible) { 'Hand' } else { 'Arrow' }
+        if (-not $wlCompatible) {
+            $card.Opacity = 0.55
+            $card.ToolTip = $wlCompat.Reason
+        }
         $card.Add_MouseEnter({
             param($s, $e)
-            if (-not [bool]$s.Tag.IsChecked) {
+            if ($s.Tag.IsEnabled -and -not [bool]$s.Tag.IsChecked) {
                 $s.SetResourceReference([System.Windows.Controls.Border]::BackgroundProperty, 'CardBackgroundFillColorSecondaryBrush')
             }
         })
         $card.Add_MouseLeave({
             param($s, $e)
-            if (-not [bool]$s.Tag.IsChecked) {
+            if ($s.Tag.IsEnabled -and -not [bool]$s.Tag.IsChecked) {
                 $s.SetResourceReference([System.Windows.Controls.Border]::BackgroundProperty, 'CardBackgroundFillColorDefaultBrush')
             }
         })
@@ -1587,7 +1618,7 @@ foreach ($grp in $workloadGroups) {
         $nameTb.SetResourceReference([System.Windows.Controls.TextBlock]::ForegroundProperty, 'TextFillColorPrimaryBrush')
 
         $descTb = New-Object System.Windows.Controls.TextBlock
-        $descTb.Text = $wl.Desc
+        $descTb.Text = if ($wlCompatible) { $wl.Desc } else { "$($wl.Desc) (Requires $($wlCompat.ShortReason))" }
         $descTb.FontSize = 12
         $descTb.TextWrapping = 'Wrap'
         $descTb.Margin = [System.Windows.Thickness]::new(0, 4, 0, 0)
@@ -1602,7 +1633,8 @@ foreach ($grp in $workloadGroups) {
         $rightCol.Margin = [System.Windows.Thickness]::new(6, 0, 0, 0)
 
         $cb = New-Object System.Windows.Controls.CheckBox
-        $cb.IsChecked = [bool]$wl.Default
+        $cb.IsChecked = ($wlCompatible -and [bool]$wl.Default)
+        $cb.IsEnabled = $wlCompatible
         $cb.MinWidth = 0
         $cb.VerticalAlignment = 'Top'
         $cb.HorizontalAlignment = 'Right'
@@ -1623,7 +1655,9 @@ foreach ($grp in $workloadGroups) {
         $card.Add_MouseLeftButtonUp({
             param($s, $e)
             if (Test-ClickInsideControlType -SourceObj $e.OriginalSource -TargetType ([System.Windows.Controls.CheckBox])) { return }
-            $s.Tag.IsChecked = -not [bool]$s.Tag.IsChecked
+            if ($s.Tag.IsEnabled) {
+                $s.Tag.IsChecked = -not [bool]$s.Tag.IsChecked
+            }
         })
 
         $cb.Add_Checked({
@@ -1664,7 +1698,9 @@ $lblBack.SetResourceReference([System.Windows.Controls.TextBlock]::ForegroundPro
 $Script:AiBackendCombo = New-Object System.Windows.Controls.ComboBox
 $Script:AiBackendCombo.Width = 105
 $Script:AiBackendCombo.Margin = [System.Windows.Thickness]::new(0, 0, 18, 0)
-@('Auto', 'CUDA', 'ROCm', 'XPU', 'CPU') | ForEach-Object { $Script:AiBackendCombo.Items.Add($_) | Out-Null }
+@('Auto', 'CUDA', 'ROCm', 'XPU', 'CPU') | Where-Object {
+    (Get-WindevuiItemCompatibility -Category 'AiBackend' -Id $_ -HostContext $Script:HostContext).Compatible
+} | ForEach-Object { $Script:AiBackendCombo.Items.Add($_) | Out-Null }
 $Script:AiBackendCombo.SelectedIndex = 0
 
 $lblRt = New-Object System.Windows.Controls.TextBlock
@@ -1676,7 +1712,9 @@ $lblRt.SetResourceReference([System.Windows.Controls.TextBlock]::ForegroundPrope
 $Script:AiRuntimeCombo = New-Object System.Windows.Controls.ComboBox
 $Script:AiRuntimeCombo.Width = 120
 $Script:AiRuntimeCombo.Margin = [System.Windows.Thickness]::new(0, 0, 18, 0)
-@('None', 'Ollama', 'LlamaCpp', 'Foundry') | ForEach-Object { $Script:AiRuntimeCombo.Items.Add($_) | Out-Null }
+@('None', 'Ollama', 'LlamaCpp', 'Foundry') | Where-Object {
+    (Get-WindevuiItemCompatibility -Category 'AiRuntime' -Id $_ -HostContext $Script:HostContext).Compatible
+} | ForEach-Object { $Script:AiRuntimeCombo.Items.Add($_) | Out-Null }
 $Script:AiRuntimeCombo.SelectedIndex = 0
 
 $Script:AiTritonCheck = New-Object System.Windows.Controls.CheckBox
@@ -1695,6 +1733,9 @@ $WorkloadsHost.Children.Add($aiOptsBar) | Out-Null
 $aiWrap = New-Object System.Windows.Controls.WrapPanel
 $aiWrap.Orientation = 'Horizontal'
 foreach ($ai in $Catalog.AiScenarios) {
+    $aiCompat = Get-WindevuiItemCompatibility -Category 'AiScenarios' -Id $ai.Id -HostContext $Script:HostContext
+    $aiCompatible = [bool]$aiCompat.Compatible
+
     $card = New-Object System.Windows.Controls.Border
     $card.Width = 272
     $card.MinHeight = 98
@@ -1704,16 +1745,20 @@ foreach ($ai in $Catalog.AiScenarios) {
     $card.SetResourceReference([System.Windows.Controls.Border]::BackgroundProperty, 'CardBackgroundFillColorDefaultBrush')
     $card.SetResourceReference([System.Windows.Controls.Border]::BorderBrushProperty, 'CardStrokeColorDefaultBrush')
     $card.BorderThickness = [System.Windows.Thickness]::new(1)
-    $card.Cursor = 'Hand'
+    $card.Cursor = if ($aiCompatible) { 'Hand' } else { 'Arrow' }
+    if (-not $aiCompatible) {
+        $card.Opacity = 0.55
+        $card.ToolTip = $aiCompat.Reason
+    }
     $card.Add_MouseEnter({
         param($s, $e)
-        if (-not [bool]$s.Tag.IsChecked) {
+        if ($s.Tag.IsEnabled -and -not [bool]$s.Tag.IsChecked) {
             $s.SetResourceReference([System.Windows.Controls.Border]::BackgroundProperty, 'CardBackgroundFillColorSecondaryBrush')
         }
     })
     $card.Add_MouseLeave({
         param($s, $e)
-        if (-not [bool]$s.Tag.IsChecked) {
+        if ($s.Tag.IsEnabled -and -not [bool]$s.Tag.IsChecked) {
             $s.SetResourceReference([System.Windows.Controls.Border]::BackgroundProperty, 'CardBackgroundFillColorDefaultBrush')
         }
     })
@@ -1738,7 +1783,7 @@ foreach ($ai in $Catalog.AiScenarios) {
     $nTb.SetResourceReference([System.Windows.Controls.TextBlock]::ForegroundProperty, 'TextFillColorPrimaryBrush')
 
     $dTb = New-Object System.Windows.Controls.TextBlock
-    $dTb.Text = $ai.Desc
+    $dTb.Text = if ($aiCompatible) { $ai.Desc } else { "$($ai.Desc) (Unavailable on this PC: Requires $($aiCompat.ShortReason))" }
     $dTb.FontSize = 12
     $dTb.TextWrapping = 'Wrap'
     $dTb.Margin = [System.Windows.Thickness]::new(0, 3, 0, 0)
@@ -1754,6 +1799,7 @@ foreach ($ai in $Catalog.AiScenarios) {
 
     $cb = New-Object System.Windows.Controls.CheckBox
     $cb.IsChecked = $false
+    $cb.IsEnabled = $aiCompatible
     $cb.MinWidth = 0
     $cb.VerticalAlignment = 'Top'
     $cb.HorizontalAlignment = 'Right'
@@ -1773,7 +1819,9 @@ foreach ($ai in $Catalog.AiScenarios) {
     $card.Add_MouseLeftButtonUp({
         param($s, $e)
         if (Test-ClickInsideControlType -SourceObj $e.OriginalSource -TargetType ([System.Windows.Controls.CheckBox])) { return }
-        $s.Tag.IsChecked = -not [bool]$s.Tag.IsChecked
+        if ($s.Tag.IsEnabled) {
+            $s.Tag.IsChecked = -not [bool]$s.Tag.IsChecked
+        }
     })
     $cb.Add_Checked({ On-ComponentToggled })
     $cb.Add_Unchecked({ On-ComponentToggled })
@@ -2016,13 +2064,17 @@ function Sync-WorkloadCardsFromComponents {
     $Script:SuppressSync = $true
     try {
         foreach ($wl in $WorkloadCards) {
+            if (-not $WorkloadCheckBoxes[$wl.Id].IsEnabled) {
+                $WorkloadCheckBoxes[$wl.Id].IsChecked = $false
+                continue
+            }
             $allOn = $true
             $hasAny = $false
             foreach ($cat in @('Packages', 'ExtraPackages', 'VisualStudioComponents', 'VSCodeExtensions', 'DevExtras', 'SystemTweaks', 'Copilot', 'Wsl')) {
                 if ($wl.ContainsKey($cat)) {
                     foreach ($id in $wl[$cat]) {
                         $hasAny = $true
-                        if ($CheckBoxes[$cat].ContainsKey($id) -and -not [bool]$CheckBoxes[$cat][$id].IsChecked) {
+                        if ($CheckBoxes[$cat].ContainsKey($id) -and (-not $CheckBoxes[$cat][$id].IsEnabled -or -not [bool]$CheckBoxes[$cat][$id].IsChecked)) {
                             $allOn = $false
                         }
                     }
@@ -2071,7 +2123,9 @@ function Sync-WorkloadCard {
                 foreach ($id in $Workload[$cat]) {
                     if (-not $CheckBoxes[$cat].ContainsKey($id)) { continue }
                     if ($IsChecked) {
-                        $CheckBoxes[$cat][$id].IsChecked = $true
+                        if ($CheckBoxes[$cat][$id].IsEnabled) {
+                            $CheckBoxes[$cat][$id].IsChecked = $true
+                        }
                     } elseif (-not (Test-ComponentNeededByOtherCheckedWorkload -ExcludeWorkloadId $Workload.Id -Category $cat -ItemId $id)) {
                         $CheckBoxes[$cat][$id].IsChecked = $false
                     }
@@ -2120,12 +2174,12 @@ function Get-CurrentSelectionObject {
     # Iterate $Catalog[$Cat] in deterministic catalog order (never unordered hashtable .Keys).
     $getOrderedChecked = {
         param([string] $Cat)
-        @($Catalog[$Cat] | Where-Object { [bool]$CheckBoxes[$Cat][$_.Id].IsChecked } | ForEach-Object { $_.Id })
+        @($Catalog[$Cat] | Where-Object { $CheckBoxes[$Cat][$_.Id].IsEnabled -and [bool]$CheckBoxes[$Cat][$_.Id].IsChecked } | ForEach-Object { $_.Id })
     }
 
     $aiSelected = @()
     foreach ($ai in $Catalog.AiScenarios) {
-        if ([bool]$CheckBoxes.AiScenarios[$ai.Id].IsChecked) {
+        if ($CheckBoxes.AiScenarios[$ai.Id].IsEnabled -and [bool]$CheckBoxes.AiScenarios[$ai.Id].IsChecked) {
             $aiSelected += [ordered]@{
                 Id            = $ai.Id
                 Backend       = [string]$Script:AiBackendCombo.SelectedItem
@@ -2167,46 +2221,69 @@ function Get-CurrentSelectionObject {
 
 function Apply-SelectionObject {
     param($Obj)
+    $compatAction = if ([bool]$ModeUninstallRadio.IsChecked) { 'Uninstall' } else { 'Full' }
+    $resolved = Resolve-WindevuiCompatibleSelection -Selection $Obj -Action $compatAction -HostContext $Script:HostContext
+    $cleanSel = $resolved.Selection
+    $excluded = @($resolved.Excluded)
+
+    if ($excluded.Count -gt 0) {
+        $skippedList = @($excluded | ForEach-Object { "$($_.Id) ($($_.ShortReason))" } | Select-Object -Unique) -join ', '
+        $Script:ImportCompatibilityNotice = "Imported config omitted unsupported options for this Windows host (build $($Script:HostContext.OSBuild), $($Script:HostContext.Architecture)): $skippedList."
+    } else {
+        $Script:ImportCompatibilityNotice = ''
+    }
+
     $Script:SuppressSync = $true
     try {
         foreach ($cat in $CheckBoxes.Keys) {
             if ($cat -eq 'AiScenarios') {
                 $aiIds = @()
                 $firstAi = $null
-                if ($Obj.PSObject.Properties['AiScenarios'] -and $Obj.AiScenarios) {
-                    foreach ($entry in @($Obj.AiScenarios)) {
-                        if ($entry -and $entry.PSObject.Properties['Id'] -and $entry.Id) {
-                            $aiIds += [string]$entry.Id
-                            if (-not $firstAi) { $firstAi = $entry }
-                        }
+                $rawAi = Get-WindevuiObjectProperty -Object $cleanSel -Name 'AiScenarios' -Default @()
+                foreach ($entry in @($rawAi)) {
+                    $entryId = [string](Get-WindevuiObjectProperty -Object $entry -Name 'Id' -Default '')
+                    if ($entryId) {
+                        $aiIds += $entryId
+                        if (-not $firstAi) { $firstAi = $entry }
                     }
                 }
                 foreach ($k in $CheckBoxes.AiScenarios.Keys) {
-                    $CheckBoxes.AiScenarios[$k].IsChecked = ($aiIds -contains $k)
+                    $cb = $CheckBoxes.AiScenarios[$k]
+                    $cb.IsChecked = ($cb.IsEnabled -and ($aiIds -contains $k))
                 }
-                # Restore AI backend/runtime/triton options from imported config
-                $Script:AiBackendCombo.SelectedItem = if ($firstAi -and $firstAi.PSObject.Properties['Backend'] -and $Script:AiBackendCombo.Items.Contains([string]$firstAi.Backend)) { [string]$firstAi.Backend } else { 'Auto' }
-                $Script:AiRuntimeCombo.SelectedItem = if ($firstAi -and $firstAi.PSObject.Properties['Runtime'] -and $Script:AiRuntimeCombo.Items.Contains([string]$firstAi.Runtime)) { [string]$firstAi.Runtime } else { 'None' }
-                $Script:AiTritonCheck.IsChecked     = if ($firstAi -and $firstAi.PSObject.Properties['RequireTriton']) { [bool]$firstAi.RequireTriton } else { $false }
+                # Restore AI backend/runtime/triton options from sanitized imported config
+                $firstBackend = [string](Get-WindevuiObjectProperty -Object $firstAi -Name 'Backend' -Default '')
+                $firstRuntime = [string](Get-WindevuiObjectProperty -Object $firstAi -Name 'Runtime' -Default '')
+                $firstTriton  = [bool](Get-WindevuiObjectProperty -Object $firstAi -Name 'RequireTriton' -Default $false)
+                $Script:AiBackendCombo.SelectedItem = if ($firstBackend -and $Script:AiBackendCombo.Items.Contains($firstBackend)) { $firstBackend } else { 'Auto' }
+                $Script:AiRuntimeCombo.SelectedItem = if ($firstRuntime -and $Script:AiRuntimeCombo.Items.Contains($firstRuntime)) { $firstRuntime } else { 'None' }
+                $Script:AiTritonCheck.IsChecked     = $firstTriton
                 continue
             }
-            $vals = @()
-            if ($Obj.PSObject.Properties[$cat] -and $Obj.$cat) { $vals = @($Obj.$cat) }
+            $vals = @(Get-WindevuiObjectProperty -Object $cleanSel -Name $cat -Default @())
             foreach ($k in $CheckBoxes[$cat].Keys) {
-                $CheckBoxes[$cat][$k].IsChecked = ($vals -contains $k)
+                $cb = $CheckBoxes[$cat][$k]
+                $cb.IsChecked = ($cb.IsEnabled -and ($vals -contains $k))
             }
         }
 
-        $Script:PowerToysAotCheckBox.IsChecked = if ($Obj.PSObject.Properties['PowerToysAotOff']) { [bool]$Obj.PowerToysAotOff } else { $true }
-        $Script:WslComfortCheckBox.IsChecked   = if ($Obj.PSObject.Properties['EnableWslComfort']) { [bool]$Obj.EnableWslComfort } else { $false }
+        $Script:PowerToysAotCheckBox.IsChecked = [bool](Get-WindevuiObjectProperty -Object $cleanSel -Name 'PowerToysAotOff' -Default $true)
+        $Script:WslComfortCheckBox.IsChecked   = [bool](Get-WindevuiObjectProperty -Object $cleanSel -Name 'EnableWslComfort' -Default $false)
 
         # Restore WSL Comfort Shell sub-options
-        $wco = if ($Obj.PSObject.Properties['WslComfortOptions'] -and $Obj.WslComfortOptions) { $Obj.WslComfortOptions } else { $null }
-        $Script:WslComfortShellCombo.SelectedItem = if ($wco -and $wco.PSObject.Properties['Shell'] -and $Script:WslComfortShellCombo.Items.Contains([string]$wco.Shell)) { [string]$wco.Shell } else { 'zsh' }
-        $Script:WslComfortSubChecks['Prompt'].IsChecked   = if ($wco -and $wco.PSObject.Properties['NoPrompt']) { -not [bool]$wco.NoPrompt } elseif ($wco -and $wco.PSObject.Properties['NoStarship']) { -not [bool]$wco.NoStarship } else { $true }
-        $Script:WslComfortSubChecks['Tools'].IsChecked    = if ($wco -and $wco.PSObject.Properties['NoTools']) { -not [bool]$wco.NoTools } elseif ($wco -and $wco.PSObject.Properties['NoCliTools']) { -not [bool]$wco.NoCliTools } else { $true }
-        $Script:WslComfortSubChecks['Homebrew'].IsChecked = if ($wco -and $wco.PSObject.Properties['NoBrew']) { -not [bool]$wco.NoBrew } else { $true }
-        $Script:WslComfortSubChecks['Shims'].IsChecked    = if ($wco -and $wco.PSObject.Properties['NoShims']) { -not [bool]$wco.NoShims } else { $true }
+        $wco = Get-WindevuiObjectProperty -Object $cleanSel -Name 'WslComfortOptions' -Default $null
+        $wcoShell = [string](Get-WindevuiObjectProperty -Object $wco -Name 'Shell' -Default '')
+        $Script:WslComfortShellCombo.SelectedItem = if ($wcoShell -and $Script:WslComfortShellCombo.Items.Contains($wcoShell)) { $wcoShell } else { 'zsh' }
+        $noPrompt = Get-WindevuiObjectProperty -Object $wco -Name 'NoPrompt' -Default $null
+        if ($null -eq $noPrompt) { $noPrompt = Get-WindevuiObjectProperty -Object $wco -Name 'NoStarship' -Default $false }
+        $noTools = Get-WindevuiObjectProperty -Object $wco -Name 'NoTools' -Default $null
+        if ($null -eq $noTools) { $noTools = Get-WindevuiObjectProperty -Object $wco -Name 'NoCliTools' -Default $false }
+        $noBrew  = [bool](Get-WindevuiObjectProperty -Object $wco -Name 'NoBrew' -Default $false)
+        $noShims = [bool](Get-WindevuiObjectProperty -Object $wco -Name 'NoShims' -Default $false)
+        $Script:WslComfortSubChecks['Prompt'].IsChecked   = -not [bool]$noPrompt
+        $Script:WslComfortSubChecks['Tools'].IsChecked    = -not [bool]$noTools
+        $Script:WslComfortSubChecks['Homebrew'].IsChecked = -not $noBrew
+        $Script:WslComfortSubChecks['Shims'].IsChecked    = -not $noShims
     } finally {
         $Script:SuppressSync = $false
     }
@@ -2220,6 +2297,7 @@ function Apply-SelectionObject {
 function Apply-Preset {
     param([string] $PresetName)
     if ($PresetName -eq 'Custom') { return }
+    $Script:ImportCompatibilityNotice = ''
     $Script:SuppressSync = $true
     try {
         foreach ($cat in $CheckBoxes.Keys) {
@@ -2239,7 +2317,8 @@ function Apply-Preset {
                     }
                     default { $false }
                 }
-                $CheckBoxes[$cat][$item.Id].IsChecked = $val
+                $cb = $CheckBoxes[$cat][$item.Id]
+                $cb.IsChecked = ($cb.IsEnabled -and $val)
             }
         }
         $Script:PowerToysAotCheckBox.IsChecked = ($PresetName -in @('Curated Full (Default)', 'Full Workstation', 'Standard Workstation'))
@@ -2294,6 +2373,9 @@ function Update-SummaryPanel {
     }
 
     $NoticesHost.Children.Clear()
+    if ($Script:ImportCompatibilityNotice) {
+        $NoticesHost.Children.Add((New-FluentInfoBar -Message $Script:ImportCompatibilityNotice -Severity ([Wpf.Ui.Controls.InfoBarSeverity]::Informational))) | Out-Null
+    }
     if ($isUninstall) {
         $NoticesHost.Children.Add((New-FluentInfoBar -Message 'Uninstall mode removes selected tools and resets selected settings. Selecting WSL permanently deletes Ubuntu data.' -Severity ([Wpf.Ui.Controls.InfoBarSeverity]::Error))) | Out-Null
     } else {
@@ -2448,6 +2530,8 @@ function Get-PlannedPhasesFromSelection {
         [Parameter(Mandatory)] $Selection,
         [ValidateSet('Full', 'Uninstall')] [string] $RunAction = 'Full'
     )
+
+    $Selection = (Resolve-WindevuiCompatibleSelection -Selection $Selection -Action $RunAction -HostContext $Script:HostContext).Selection
 
     $packages         = @($Selection.Packages)
     $extraPackages    = @($Selection.ExtraPackages)

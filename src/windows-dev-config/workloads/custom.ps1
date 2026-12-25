@@ -11,11 +11,14 @@
 
 [CmdletBinding()]
 param(
-    [string] $Action = 'Full'
+    [string] $Action = 'Full',
+    $HostContext = $null
 )
 
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
+
+. (Join-Path (Split-Path -Parent $PSScriptRoot) 'steps\_windevui-compat.ps1')
 
 function Get-CustomSelectionPath {
     if ($env:WINDEVUI_CONFIG_PATH -and (Test-Path -LiteralPath $env:WINDEVUI_CONFIG_PATH)) {
@@ -29,12 +32,17 @@ if (-not (Test-Path -LiteralPath $selectionPath)) {
     throw "No windevui.conf selection file found at '$selectionPath'. Launch installer-ui.ps1 first or set WINDEVUI_CONFIG_PATH."
 }
 
-$sel = Get-Content -LiteralPath $selectionPath -Raw -Encoding UTF8 | ConvertFrom-Json
+$rawSel = Get-Content -LiteralPath $selectionPath -Raw -Encoding UTF8 | ConvertFrom-Json
+$compatAction = if ($Action -eq 'Uninstall') { 'Uninstall' } else { 'Full' }
+$compatResolution = Resolve-WindevuiCompatibleSelection -Selection $rawSel -Action $compatAction -HostContext $HostContext
+$sel = $compatResolution.Selection
+$excludedIncompatible = @($compatResolution.Excluded)
 
 function Get-SelectionArray {
     param([string] $PropertyName)
-    if ($sel.PSObject.Properties[$PropertyName] -and $null -ne $sel.$PropertyName) {
-        return @($sel.$PropertyName | Where-Object { $null -ne $_ -and $_ -ne '' })
+    $val = Get-WindevuiObjectProperty -Object $sel -Name $PropertyName -Default $null
+    if ($null -ne $val) {
+        return @($val | Where-Object { $null -ne $_ -and $_ -ne '' })
     }
     return @()
 }
@@ -56,18 +64,15 @@ $copilotSteps      = @(Get-SelectionArray 'Copilot')
 $wslSteps          = @(Get-SelectionArray 'Wsl')
 $aiScenariosRaw    = @(Get-SelectionArray 'AiScenarios')
 
-$powerToysAotOff = $true
-if ($sel.PSObject.Properties['PowerToysAotOff']) {
-    $powerToysAotOff = [bool]$sel.PowerToysAotOff
-}
-$enableWslComfort = $false
-if ($sel.PSObject.Properties['EnableWslComfort']) {
-    $enableWslComfort = [bool]$sel.EnableWslComfort
-}
+$powerToysAotOff  = [bool](Get-WindevuiObjectProperty -Object $sel -Name 'PowerToysAotOff' -Default $true)
+$enableWslComfort = [bool](Get-WindevuiObjectProperty -Object $sel -Name 'EnableWslComfort' -Default $false)
 $wslComfortOptions = @{}
-if ($sel.PSObject.Properties['WslComfortOptions'] -and $sel.WslComfortOptions) {
-    foreach ($p in $sel.WslComfortOptions.PSObject.Properties) {
-        $wslComfortOptions[$p.Name] = $p.Value
+$rawWco = Get-WindevuiObjectProperty -Object $sel -Name 'WslComfortOptions' -Default $null
+if ($null -ne $rawWco) {
+    if ($rawWco -is [System.Collections.IDictionary]) {
+        foreach ($k in $rawWco.Keys) { $wslComfortOptions[[string]$k] = $rawWco[$k] }
+    } else {
+        foreach ($p in $rawWco.PSObject.Properties) { $wslComfortOptions[$p.Name] = $p.Value }
     }
 }
 
@@ -375,11 +380,20 @@ if ($Action -eq 'Uninstall') {
         @($phases | Where-Object { $_.File -eq 'terminal.ps1' })
 }
 
-if ($phases.Count -eq 0) {
+$actionablePhases = @($phases | Where-Object { $_.File -ne 'prerequisites.ps1' })
+if ($phases.Count -eq 0 -or $actionablePhases.Count -eq 0) {
+    if ($excludedIncompatible.Count -gt 0) {
+        $skippedSummary = @($excludedIncompatible | ForEach-Object { "$($_.Id) ($($_.ShortReason))" }) -join ', '
+        throw "Nothing applicable is selected in windevui-selection.json for this Windows host (build $($compatResolution.HostContext.OSBuild), $($compatResolution.HostContext.Architecture)). Skipped incompatible items: $skippedSummary."
+    }
     throw 'Nothing applicable is selected in windevui-selection.json for this action.'
 }
 
 $notes = @('Some File Explorer and taskbar changes take effect after signing out and back in.')
+if ($excludedIncompatible.Count -gt 0) {
+    $skippedList = @($excludedIncompatible | ForEach-Object { "$($_.Id) ($($_.ShortReason))" } | Select-Object -Unique) -join ', '
+    $notes += "Skipped unsupported options for this Windows host (build $($compatResolution.HostContext.OSBuild), $($compatResolution.HostContext.Architecture)): $skippedList."
+}
 if ($explorerExtras -contains 'ClassicContextMenu') {
     $notes += 'Restart Explorer (or sign out and back in) to see the classic Windows 10 context menu.'
 }
