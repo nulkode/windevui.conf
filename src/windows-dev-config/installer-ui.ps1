@@ -161,8 +161,10 @@ if ($Silent) {
     if (-not (Test-Path -LiteralPath $cfg)) {
         throw "Config file not found: $cfg"
     }
-    $null = Invoke-DevConfigCustomRun -SelectionPath $cfg -RunAction $Action
-    exit 0
+    $proc = Invoke-DevConfigCustomRun -SelectionPath $cfg -RunAction $Action
+    if (-not $proc) { exit 1 }
+    $proc.WaitForExit()
+    exit $proc.ExitCode
 }
 
 # WPF requires an STA thread; relaunch in STA if needed (with safely quoted paths).
@@ -2096,8 +2098,9 @@ function Update-DependentSubControls {
 
 function On-ComponentToggled {
     if ($Script:SuppressSync) { return }
-    # If WSL Comfort Shell is enabled manually in Tab 4, ensure WSL + Ubuntu are checked too.
-    if ([bool]$Script:WslComfortCheckBox.IsChecked) {
+    # If WSL Comfort Shell is enabled manually in Tab 4 during Install, ensure WSL + Ubuntu are checked too.
+    # Never auto-check WSL/Ubuntu in Uninstall mode — doing so would schedule Ubuntu removal and delete distro data.
+    if ((-not [bool]$ModeUninstallRadio.IsChecked) -and [bool]$Script:WslComfortCheckBox.IsChecked) {
         $Script:SuppressSync = $true
         try {
             $CheckBoxes.Wsl['WslComponents'].IsChecked = $true
@@ -2635,7 +2638,14 @@ function Get-PlannedPhasesFromSelection {
 
     if ($wslSteps.Count -gt 0) {
         $wslStepObjs = @(if ($RunAction -eq 'Uninstall') {
-            @(@{ Name = 'WslCleanup'; Desc = 'Unregister Ubuntu and uninstall WSL'; AlreadyOk = $false })
+            $mapped = @()
+            if ($wslSteps -contains 'WslUbuntu') {
+                $mapped += @{ Name = 'WslUbuntuCleanup'; Desc = 'Unregister Ubuntu distro and permanently delete its data'; AlreadyOk = $false }
+            }
+            if ($wslSteps -contains 'WslComponents') {
+                $mapped += @{ Name = 'WslComponentsCleanup'; Desc = 'Uninstall WSL platform package'; AlreadyOk = $false }
+            }
+            $mapped
         } else {
             @($wslSteps | Where-Object { $_ -in @('WslComponents', 'WslUbuntu') } | ForEach-Object {
                 @{ Name = $_; Desc = (Get-CatalogStepLabel -Id $_ -Action $RunAction); AlreadyOk = $false }

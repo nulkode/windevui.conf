@@ -92,13 +92,37 @@ if (-not $localUi -or -not (Test-Path -LiteralPath $localUi)) {
             }
         }
         # Replace only src\, preserving cached lib\, logs\, and completion stamps.
-        if (Test-Path -LiteralPath $srcDest) {
-            Remove-Item -LiteralPath $srcDest -Recurse -Force
+        # Guard against overwriting an active setup worker's scripts/selection/log.
+        $workerActive = $false
+        $setupMutex = $null
+        try {
+            $setupMutex = [System.Threading.Mutex]::OpenExisting('Global\WindowsDevConfigSetup')
+            $acquired = $false
+            try { $acquired = $setupMutex.WaitOne(0) } catch [System.Threading.AbandonedMutexException] { $acquired = $true }
+            if ($acquired) {
+                try { $setupMutex.ReleaseMutex() } catch {}
+            } else {
+                $workerActive = $true
+            }
+        } catch [System.UnauthorizedAccessException] {
+            $workerActive = $true
+        } catch {
+            $workerActive = $false
+        } finally {
+            if ($setupMutex) { $setupMutex.Dispose() }
         }
-        Copy-Item -LiteralPath (Join-Path $topDir.FullName 'src') -Destination $installBase -Recurse -Force
 
-        if ($null -ne $selBackup) {
-            [System.IO.File]::WriteAllText($savedSel, $selBackup, [System.Text.UTF8Encoding]::new($false))
+        if ($workerActive -and (Test-Path -LiteralPath (Join-Path $srcDest 'windows-dev-config\installer-ui.ps1'))) {
+            Write-Host 'A setup run is currently in progress; keeping active local files and attaching UI...' -ForegroundColor Yellow
+        } else {
+            if (Test-Path -LiteralPath $srcDest) {
+                Remove-Item -LiteralPath $srcDest -Recurse -Force
+            }
+            Copy-Item -LiteralPath (Join-Path $topDir.FullName 'src') -Destination $installBase -Recurse -Force
+
+            if ($null -ne $selBackup) {
+                [System.IO.File]::WriteAllText($savedSel, $selBackup, [System.Text.UTF8Encoding]::new($false))
+            }
         }
     } finally {
         Remove-Item -LiteralPath $zipPath -Force -ErrorAction SilentlyContinue

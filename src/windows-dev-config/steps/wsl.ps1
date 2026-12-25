@@ -273,10 +273,13 @@ function Test-DevConfigWslPackageInstalled {
         @(Get-AppxPackage -AllUsers -Name 'MicrosoftCorporationII.WindowsSubsystemForLinux' -ErrorAction Stop).Count -gt 0
 }
 
-function Remove-DevConfigWsl {
+function Remove-DevConfigWslDistribution {
     if (Test-DevConfigWslDistributionRegistered) {
         Invoke-DevConfigCleanupCommand -FilePath 'wsl.exe' -Arguments @('--unregister', $Script:DevConfigWslDistributionName) | Out-Null
     }
+}
+
+function Remove-DevConfigWslPackage {
     if (Test-DevConfigWslPackageInstalled) {
         # WSL can terminate itself during removal; the step still verifies that the package is gone.
         Invoke-DevConfigCleanupCommand -FilePath 'wsl.exe' -Arguments @('--uninstall') -SuccessCodes @(0, 1, 3010) | Out-Null
@@ -289,6 +292,11 @@ function Remove-DevConfigWsl {
     }
 }
 
+function Remove-DevConfigWsl {
+    Remove-DevConfigWslDistribution
+    Remove-DevConfigWslPackage
+}
+
 function Invoke-WslPhase {
     param(
         [Parameter(Mandatory)] [string] $OrchestratorPath
@@ -297,9 +305,12 @@ function Invoke-WslPhase {
     if ($Script:DevConfigAction -eq 'Uninstall') {
         $steps = @(
             New-DevConfigRegistryStep -Setting $Script:DevConfigWslFirstRunSetting -Reset
-            New-DevConfigStep -Name 'WslCleanup' -Description "Delete $Script:DevConfigWslDistributionName and its data, then uninstall WSL" -BestEffort `
-                -Check { -not (Test-DevConfigWslDistributionRegistered) -and -not (Test-DevConfigWslPackageInstalled) } `
-                -Apply { Remove-DevConfigWsl }
+            New-DevConfigStep -Name 'WslUbuntuCleanup' -Description "Delete $Script:DevConfigWslDistributionName and its data" -BestEffort `
+                -Check { -not (Test-DevConfigWslDistributionRegistered) } `
+                -Apply { Remove-DevConfigWslDistribution }
+            New-DevConfigStep -Name 'WslComponentsCleanup' -Description 'Uninstall WSL platform package' -BestEffort `
+                -Check { -not (Test-DevConfigWslPackageInstalled) } `
+                -Apply { Remove-DevConfigWslPackage }
         )
         Invoke-DevConfigSteps -Steps $steps
         return

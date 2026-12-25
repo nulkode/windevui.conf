@@ -331,13 +331,15 @@ if ($Action -ne 'Uninstall' -and $aiScenariosRaw.Count -gt 0) {
 }
 
 # WSL stays near the end so its required reboot happens after all other phases.
-# Note: steps/wsl.ps1 only defines WslComponents and WslUbuntu on Install (WslFirstRun is
-# applied inside Install-DevConfigUbuntu), and WslFirstRunReset + WslCleanup on Uninstall.
+# Note: steps/wsl.ps1 defines WslComponents and WslUbuntu on Install (WslFirstRun is
+# applied inside Install-DevConfigUbuntu), and WslFirstRunReset + explicit WslUbuntuCleanup /
+# WslComponentsCleanup on Uninstall so Ubuntu data is only deleted when WslUbuntu is explicitly selected.
 if ($wslSteps.Count -gt 0) {
     $wslStepNames = @(if ($Action -eq 'Uninstall') {
         $mapped = @()
-        if ($wslSteps -contains 'WslFirstRun') { $mapped += 'WslFirstRunReset' }
-        if (($wslSteps -contains 'WslComponents') -or ($wslSteps -contains 'WslUbuntu')) { $mapped += 'WslCleanup' }
+        if ($wslSteps -contains 'WslFirstRun')   { $mapped += 'WslFirstRunReset' }
+        if ($wslSteps -contains 'WslUbuntu')     { $mapped += 'WslUbuntuCleanup' }
+        if ($wslSteps -contains 'WslComponents') { $mapped += 'WslComponentsCleanup' }
         $mapped
     } else {
         @($wslSteps | Where-Object { $_ -in @('WslComponents', 'WslUbuntu') })
