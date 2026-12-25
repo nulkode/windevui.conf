@@ -40,6 +40,7 @@ All icons in this directory are authentic upstream brand SVGs copied verbatim (n
 | `Logo_Zed` | `zed.svg` | https://raw.githubusercontent.com/simple-icons/simple-icons/develop/icons/zedindustries.svg | simple-icons (CC0-1.0) |
 | `Logo_TypeScript` | `typescript.svg` | https://raw.githubusercontent.com/devicons/devicon/master/icons/typescript/typescript-original.svg | devicons/devicon (MIT) |
 | `Logo_Microsoft` | `microsoft.svg` | https://raw.githubusercontent.com/lobehub/lobe-icons/master/packages/static-svg/icons/microsoft.svg | lobehub/lobe-icons (MIT) |
+| `Logo_WinDevUI` | `windevui.svg` | Original project artwork for `windevui.conf` (`site/logo.svg`) | MIT License |
 
 ---
 

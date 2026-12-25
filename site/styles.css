@@ -642,14 +642,7 @@ a:hover {
   }
 
   .logo-grid {
-    grid-template-columns: repeat(auto-fill, minmax(36px, 1fr));
-  }
-
-  .logo-item:nth-child(10n + 1)::after,
-  .logo-item:nth-child(10n)::after {
-    left: 50%;
-    right: auto;
-    transform: translateX(-50%);
+    grid-template-columns: repeat(10, minmax(0, 44px));
   }
 
   .footer {
@@ -659,5 +652,35 @@ a:hover {
 
   .footer-links {
     justify-content: flex-start;
+  }
+}
+
+@media (max-width: 480px) {
+  .logo-grid {
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+  }
+
+  .logo-item {
+    aspect-ratio: auto;
+    height: 40px;
+  }
+
+  .logo-item:nth-child(10n + 1)::after,
+  .logo-item:nth-child(10n)::after {
+    left: 50%;
+    right: auto;
+    transform: translateX(-50%);
+  }
+
+  .logo-item:nth-child(6n + 1)::after {
+    left: 0;
+    right: auto;
+    transform: none;
+  }
+
+  .logo-item:nth-child(6n)::after {
+    left: auto;
+    right: 0;
+    transform: none;
   }
 }

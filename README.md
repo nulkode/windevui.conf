@@ -1,5 +1,7 @@
 <div align="center">
 
+<img src="site/logo.svg" alt="windevui.conf logo" width="48" height="48" />
+
 # windevui.conf
 
 Visual Windows 11 developer environment configurator built on [microsoft/WindowsDeveloperConfig](https://github.com/microsoft/WindowsDeveloperConfig).

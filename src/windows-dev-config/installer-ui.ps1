@@ -681,7 +681,7 @@ $WorkloadCards = @(
                     <Border Width="36" Height="36" CornerRadius="8" Margin="0,0,12,0"
                             Background="{DynamicResource CardBackgroundFillColorDefaultBrush}"
                             BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}" BorderThickness="1">
-                        <Image x:Name="HeaderLogo" Width="20" Height="20" Stretch="Uniform"
+                        <Image x:Name="HeaderLogo" Width="24" Height="24" Stretch="Uniform"
                                RenderOptions.BitmapScalingMode="HighQuality"/>
                     </Border>
                     <StackPanel VerticalAlignment="Center">
@@ -1169,8 +1169,22 @@ $CancelBtn              = $Window.FindName('CancelBtn')
 $InstallBtn             = $Window.FindName('InstallBtn')
 $InstallBtnIcon         = $Window.FindName('InstallBtnIcon')
 
-if ($IconsDict -and $IconsDict.Contains('Logo_Windows11')) {
-    $HeaderLogo.Source = $IconsDict['Logo_Windows11']
+if ($IconsDict -and $IconsDict.Contains('Logo_WinDevUI')) {
+    $winDevLogo = $IconsDict['Logo_WinDevUI']
+    $HeaderLogo.Source = $winDevLogo
+    try {
+        $iconVisual = New-Object System.Windows.Media.DrawingVisual
+        $iconCtx = $iconVisual.RenderOpen()
+        try {
+            $iconCtx.DrawImage($winDevLogo, (New-Object System.Windows.Rect(0, 0, 64, 64)))
+        } finally {
+            $iconCtx.Close()
+        }
+        $iconBmp = New-Object System.Windows.Media.Imaging.RenderTargetBitmap(64, 64, 96, 96, [System.Windows.Media.PixelFormats]::Pbgra32)
+        $iconBmp.Render($iconVisual)
+        $iconBmp.Freeze()
+        $Window.Icon = $iconBmp
+    } catch {}
 }
 if ($IconsDict -and $IconsDict.Contains('Logo_Microsoft') -and $FooterLegendMsIcon) {
     $FooterLegendMsIcon.Source = $IconsDict['Logo_Microsoft']
