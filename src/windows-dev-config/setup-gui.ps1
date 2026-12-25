@@ -32,6 +32,12 @@ function Format-LauncherArgument {
 }
 
 function Get-RealPwshExe {
+    # Reuse the running PowerShell 7 installation, including Microsoft Store builds.
+    if ($PSVersionTable.PSEdition -eq 'Core' -and $PSVersionTable.PSVersion.Major -ge 7) {
+        $currentExe = Join-Path $PSHOME 'pwsh.exe'
+        if (Test-Path -LiteralPath $currentExe -PathType Leaf) { return $currentExe }
+    }
+
     $candidates = @()
     $cmd = Get-Command 'pwsh.exe' -CommandType Application -ErrorAction SilentlyContinue
     if ($cmd) { $candidates += $cmd.Source }
@@ -45,6 +51,32 @@ function Get-RealPwshExe {
         }
     }
     return $null
+}
+
+# Keep this launcher self-contained: it is also executed directly via irm | iex.
+# Windows PowerShell must not inherit PowerShell 7's module search paths
+# when started through Start-Process (PowerShell/PowerShell#27774).
+function Start-WindevuiPowerShell {
+    param(
+        [Parameter(Mandatory)] [string] $FilePath,
+        [Parameter(Mandatory)] [string] $ArgumentList,
+        [Parameter(Mandatory)] [string] $WorkingDirectory,
+        [switch] $PassThru
+    )
+
+    $resetModulePath = $PSVersionTable.PSEdition -eq 'Core' -and
+        [System.IO.Path]::GetFileName($FilePath) -ieq 'powershell.exe'
+    $originalModulePath = $env:PSModulePath
+    try {
+        if ($resetModulePath) {
+            Remove-Item Env:\PSModulePath -ErrorAction SilentlyContinue
+        }
+        Start-Process -FilePath $FilePath -ArgumentList $ArgumentList -WorkingDirectory $WorkingDirectory -PassThru:$PassThru
+    } finally {
+        if ($resetModulePath) {
+            $env:PSModulePath = $originalModulePath
+        }
+    }
 }
 
 # Resolve local installer-ui.ps1 when running from a clone.
@@ -146,4 +178,4 @@ if ($Silent)     { $rawArgs += '-Silent' }
 $argString = ($rawArgs | ForEach-Object { Format-LauncherArgument $_ }) -join ' '
 
 Write-Host 'Launching windevui.conf...' -ForegroundColor Cyan
-Start-Process -FilePath $shellExe -ArgumentList $argString -WorkingDirectory (Split-Path -Parent $localUi)
+Start-WindevuiPowerShell -FilePath $shellExe -ArgumentList $argString -WorkingDirectory (Split-Path -Parent $localUi)
