@@ -23,6 +23,36 @@ param(
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 
+# The launcher owns a separate console. Preserve fatal diagnostics before it exits,
+# even if the failure occurs before WPF or the normal installer logs are available.
+trap {
+    $fatal = $_
+    $details = @(
+        ('windevui.conf failed: ' + $fatal.ToString())
+        $fatal.Exception.ToString()
+        if ($fatal.InvocationInfo) { $fatal.InvocationInfo.PositionMessage }
+        $fatal.ScriptStackTrace
+    ) -join [Environment]::NewLine
+
+    [Console]::Error.WriteLine($details)
+    try {
+        $logDir = [IO.Path]::Combine($env:LOCALAPPDATA, 'windevui.conf', 'logs')
+        $null = [IO.Directory]::CreateDirectory($logDir)
+        $logName = 'installer-fatal-{0}-{1}.txt' -f [DateTime]::UtcNow.ToString('yyyyMMdd-HHmmssfff'), $PID
+        $logPath = [IO.Path]::Combine($logDir, $logName)
+        [IO.File]::WriteAllText($logPath, $details)
+        [Console]::Error.WriteLine("Error log: $logPath")
+    } catch {
+        [Console]::Error.WriteLine("Unable to save the error log: $($_.Exception.Message)")
+    }
+
+    if (-not $Silent -and -not [Console]::IsInputRedirected) {
+        [Console]::WriteLine('Press Enter to close this window.')
+        $null = [Console]::ReadLine()
+    }
+    break
+}
+
 $ScriptDir            = $PSScriptRoot
 $DevConfigScript      = Join-Path $ScriptDir 'dev-config.ps1'
 $DefaultSelectionPath = Join-Path $ScriptDir 'windevui-selection.json'
@@ -42,6 +72,12 @@ function Format-ProcessArgument {
 }
 
 function Get-RealPwshPath {
+    # Reuse the running PowerShell 7 installation, including Microsoft Store builds.
+    if ($PSVersionTable.PSEdition -eq 'Core' -and $PSVersionTable.PSVersion.Major -ge 7) {
+        $currentExe = Join-Path $PSHOME 'pwsh.exe'
+        if (Test-Path -LiteralPath $currentExe -PathType Leaf) { return $currentExe }
+    }
+
     $candidates = @()
     $cmd = Get-Command 'pwsh.exe' -CommandType Application -ErrorAction SilentlyContinue
     if ($cmd) { $candidates += $cmd.Source }
@@ -58,6 +94,32 @@ function Get-RealPwshPath {
         }
     }
     return $null
+}
+
+# Keep in sync with the standalone setup-gui.ps1 launcher.
+# Windows PowerShell must not inherit PowerShell 7's module search paths
+# when started through Start-Process (PowerShell/PowerShell#27774).
+function Start-WindevuiPowerShell {
+    param(
+        [Parameter(Mandatory)] [string] $FilePath,
+        [Parameter(Mandatory)] [string] $ArgumentList,
+        [Parameter(Mandatory)] [string] $WorkingDirectory,
+        [switch] $PassThru
+    )
+
+    $resetModulePath = $PSVersionTable.PSEdition -eq 'Core' -and
+        [System.IO.Path]::GetFileName($FilePath) -ieq 'powershell.exe'
+    $originalModulePath = $env:PSModulePath
+    try {
+        if ($resetModulePath) {
+            Remove-Item Env:\PSModulePath -ErrorAction SilentlyContinue
+        }
+        Start-Process -FilePath $FilePath -ArgumentList $ArgumentList -WorkingDirectory $WorkingDirectory -PassThru:$PassThru
+    } finally {
+        if ($resetModulePath) {
+            $env:PSModulePath = $originalModulePath
+        }
+    }
 }
 
 function Get-PersistentLogsDir {
@@ -118,7 +180,7 @@ function Invoke-DevConfigCustomRun {
     $prevEnvOverride = $env:WINDEVUI_CONFIG_PATH
     try {
         Remove-Item Env:\WINDEVUI_CONFIG_PATH -ErrorAction SilentlyContinue
-        $proc = Start-Process -FilePath $shellExe -ArgumentList $argString -WorkingDirectory $ScriptDir -PassThru
+        $proc = Start-WindevuiPowerShell -FilePath $shellExe -ArgumentList $argString -WorkingDirectory $ScriptDir -PassThru
     } finally {
         if ($null -ne $prevEnvOverride) { $env:WINDEVUI_CONFIG_PATH = $prevEnvOverride }
     }
@@ -174,7 +236,7 @@ if ([System.Threading.Thread]::CurrentThread.GetApartmentState() -ne [System.Thr
     if ($ConfigFile) { $rawArgs += @('-ConfigFile', $ConfigFile) }
     if ($Mock) { $rawArgs += '-Mock' }
     $argString = ($rawArgs | ForEach-Object { Format-ProcessArgument $_ }) -join ' '
-    Start-Process -FilePath $selfExe -ArgumentList $argString -WorkingDirectory $ScriptDir
+    Start-WindevuiPowerShell -FilePath $selfExe -ArgumentList $argString -WorkingDirectory $ScriptDir
     exit 0
 }
 
