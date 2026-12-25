@@ -299,9 +299,9 @@ $Catalog = @{
         @{ Id = 'winappCli';           Name = 'Windows App CLI (winapp)';       Group = 'Git, Cloud & CLIs'; Desc = 'Microsoft.WinAppCli: Build & package WinUI / MSIX apps from CLI';      Default = $false; MsFull = $true;  MsStd = $true }
 
         # Runtimes & SDKs
-        @{ Id = 'Python';              Name = 'Python 3.14 (pymanager)';        Group = 'Runtimes & SDKs';   Desc = 'Python.PythonInstallManager + Python 3.14 runtime on PATH';              Default = $true;  MsFull = $true;  MsStd = $true }
-        @{ Id = 'UV';                  Name = 'uv (Python package manager)';    Group = 'Runtimes & SDKs';   Desc = 'astral-sh.uv: Ultra-fast Rust Python package & venv manager';          Default = $true;  MsFull = $true;  MsStd = $true }
-        @{ Id = 'nvmForNode';          Name = 'nvm for Windows';                Group = 'Runtimes & SDKs';   Desc = 'CoreyButler.NVMforWindows: Manage multiple Node.js versions';          Default = $true;  MsFull = $true;  MsStd = $true }
+        @{ Id = 'Python';              Name = 'Python 3.14 (pymanager)';        Group = 'Runtimes & SDKs';   Desc = 'Python.PythonInstallManager + Python 3.14 runtime on PATH';              Default = $false; MsFull = $true;  MsStd = $true }
+        @{ Id = 'UV';                  Name = 'uv (Python package manager)';    Group = 'Runtimes & SDKs';   Desc = 'astral-sh.uv: Ultra-fast Rust Python package & venv manager';          Default = $false; MsFull = $true;  MsStd = $true }
+        @{ Id = 'nvmForNode';          Name = 'nvm for Windows';                Group = 'Runtimes & SDKs';   Desc = 'CoreyButler.NVMforWindows: Manage multiple Node.js versions';          Default = $false; MsFull = $true;  MsStd = $true }
         @{ Id = 'NodeJS';              Name = 'Node.js LTS';                    Group = 'Runtimes & SDKs';   Desc = 'OpenJS.NodeJS.LTS: Standalone Node.js LTS runtime';                    Default = $false; MsFull = $true;  MsStd = $true }
         @{ Id = 'DotnetSdk';           Name = '.NET SDK 10';                    Group = 'Runtimes & SDKs';   Desc = 'Microsoft.DotNet.SDK.10: C#, F#, ASP.NET & WinUI SDK';                 Default = $false; MsFull = $true;  MsStd = $true; Large = $true }
         @{ Id = 'Go';                  Name = 'Go';                             Group = 'Runtimes & SDKs';   Desc = 'GoLang.Go: Go programming language toolchain';                         Default = $false; MsFull = $false; MsStd = $false }
@@ -319,7 +319,7 @@ $Catalog = @{
 
     # Community Runtimes & SDKs + AI Coding Agents (kept in ExtraPackages for custom.ps1 routing)
     ExtraPackages = @(
-        @{ Id = 'Bun';        Name = 'Bun';          Group = 'Runtimes & SDKs';  Badge = 'Installer'; Desc = 'Official Bun Windows installer (bun.sh/install.ps1): JS/TS runtime & bundler'; Default = $true;  MsFull = $false; MsStd = $false }
+        @{ Id = 'Bun';        Name = 'Bun';          Group = 'Runtimes & SDKs';  Badge = 'Installer'; Desc = 'Official Bun Windows installer (bun.sh/install.ps1): JS/TS runtime & bundler'; Default = $false; MsFull = $false; MsStd = $false }
         @{ Id = 'Flutter';    Name = 'Flutter SDK';  Group = 'Runtimes & SDKs';  Badge = 'Archive';   Desc = 'Official Google Flutter stable SDK (%LOCALAPPDATA%\flutter + PATH)';             Default = $false; MsFull = $false; MsStd = $false; Large = $true }
         @{ Id = 'Codex';      Name = 'Codex CLI';    Group = 'AI Coding Agents'; Badge = 'WinGet';    Desc = 'OpenAI.Codex: OpenAI coding agent CLI for the terminal';                         Default = $false; MsFull = $false; MsStd = $false }
         @{ Id = 'OpenCode';   Name = 'OpenCode CLI'; Group = 'AI Coding Agents'; Badge = 'WinGet';    Desc = 'Anomaly.OpenCode: Open-source multi-provider AI coding agent CLI';               Default = $false; MsFull = $false; MsStd = $false }
@@ -468,7 +468,7 @@ $WorkloadCards = @(
     @{
         Id = 'wl_python'; Group = 'Languages & Runtimes'; Name = 'Python 3.14 + uv'; Logo = 'Logo_Python'
         Desc = 'Python Install Manager, Python 3.14 runtime on PATH, VC++ Redistributable, and uv.'
-        Default = $true
+        Default = $false
         Packages = @('Python', 'UV', 'VCRedist')
     }
     @{
@@ -589,7 +589,7 @@ $WorkloadCards = @(
     @{
         Id = 'wl_bun'; Group = 'Languages & Runtimes'; Name = 'Bun'; Logo = 'Logo_Bun'; IsExtra = $true
         Desc = 'Fast JavaScript/TypeScript runtime, bundler, and package manager.'
-        Default = $true
+        Default = $false
         ExtraPackages = @('Bun')
     }
     @{
