@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
   windevui.conf -- Visual Studio Installer-style WinUI 3 Fluent GUI for Windows Developer Config.
 
