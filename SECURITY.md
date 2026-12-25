@@ -1,14 +1,12 @@
-<!-- BEGIN MICROSOFT SECURITY.MD V1.0.0 BLOCK -->
+# Security Policy
 
-## Security
+`windevui.conf` is an independent open-source project and is **not affiliated with Microsoft Corporation**.
 
-Microsoft takes the security of our software products and services seriously, which
-includes all source code repositories in our GitHub organizations.
+## Reporting a Vulnerability
 
-**Please do not report security vulnerabilities through public GitHub issues.**
+- **For `windevui.conf` code (GUI, custom workload, community extras, landing page):** Please report security concerns via [GitHub Security Advisories](https://github.com/nulkode/windevui.conf/security/advisories/new) on `nulkode/windevui.conf` (or open an issue if it is a non-sensitive bug). Reports are handled on a best-effort basis.
+- **For upstream `microsoft/WindowsDeveloperConfig` scripts:** Please follow Microsoft's security reporting guidance at [https://aka.ms/SECURITY.md](https://aka.ms/SECURITY.md).
 
-For security reporting information, locations, contact information, and policies,
-please review the latest guidance for Microsoft repositories at
-[https://aka.ms/SECURITY.md](https://aka.ms/SECURITY.md).
+## Running Elevated Scripts Safely
 
-<!-- END MICROSOFT SECURITY.MD BLOCK -->
+`windevui.conf` executes PowerShell scripts with elevated privileges, modifies Windows settings, and downloads/installs third-party packages. Always inspect scripts before running `irm ... | iex` and review your selected workloads and settings before applying changes.
