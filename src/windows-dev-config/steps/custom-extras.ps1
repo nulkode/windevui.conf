@@ -36,6 +36,23 @@ function Remove-CustomUserPathEntry {
     } finally {
         $key.Dispose()
     }
+    # Let new processes pick up the removal immediately and refresh this session.
+    if (-not ('DevConfigEnvironmentBroadcast' -as [type])) {
+        Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+
+public static class DevConfigEnvironmentBroadcast
+{
+    [DllImport("user32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    public static extern IntPtr SendMessageTimeout(
+        IntPtr hWnd, uint msg, UIntPtr wParam, string lParam, uint flags, uint timeout, out UIntPtr result);
+}
+'@
+    }
+    $result = [UIntPtr]::Zero
+    [void][DevConfigEnvironmentBroadcast]::SendMessageTimeout([IntPtr]0xffff, 0x1A, [UIntPtr]::Zero, 'Environment', 2, 5000, [ref]$result)
+    Update-DevConfigSessionPath
 }
 
 # ---------------------------------------------------------------------------
@@ -50,13 +67,31 @@ function Get-CustomBunBinDir {
     return (Join-Path (Get-CustomBunDir) 'bin')
 }
 
-function Test-CustomBunInstalled {
-    $bunExe = Join-Path (Get-CustomBunBinDir) 'bun.exe'
-    if ((Test-Path -LiteralPath $bunExe -PathType Leaf) -and (Test-DevConfigUserPathEntry -Directory (Get-CustomBunBinDir))) {
+function Test-CustomBunManagedInstalled {
+    $bunBin = Get-CustomBunBinDir
+    $bunExe = Join-Path $bunBin 'bun.exe'
+    if ((Test-Path -LiteralPath $bunExe -PathType Leaf) -and (Test-DevConfigUserPathEntry -Directory $bunBin)) {
         return $true
     }
-    $cmd = Get-Command 'bun.exe' -CommandType Application -ErrorAction SilentlyContinue
-    return ($null -ne $cmd)
+    return $false
+}
+
+function Test-CustomBunInstalled {
+    if (Test-CustomBunManagedInstalled) { return $true }
+    # Another bun installation also counts, but a stale copy under our managed
+    # folder only counts once that folder is actually on PATH.
+    $managedPrefix = (Get-CustomBunBinDir).TrimEnd('\') + '\'
+    foreach ($cmd in @(Get-Command 'bun.exe' -CommandType Application -ErrorAction SilentlyContinue)) {
+        if ($cmd.Source -and -not $cmd.Source.StartsWith($managedPrefix, [System.StringComparison]::OrdinalIgnoreCase)) {
+            return $true
+        }
+    }
+    return $false
+}
+
+function Test-CustomBunRemoved {
+    return (-not (Test-Path -LiteralPath (Get-CustomBunDir))) -and
+        (-not (Test-DevConfigUserPathEntry -Directory (Get-CustomBunBinDir)))
 }
 
 function Install-CustomBun {
@@ -75,6 +110,7 @@ function Install-CustomBun {
         throw "Bun installer finished, but '$bunExe' was not found."
     }
     Add-DevConfigUserPathEntry -Directory $bunBin
+    Update-DevConfigSessionPath
 }
 
 function Uninstall-CustomBun {
@@ -104,60 +140,106 @@ function Get-CustomFlutterBinDir {
     return (Join-Path (Get-CustomFlutterRoot) 'bin')
 }
 
-function Test-CustomFlutterInstalled {
-    $flutterBat = Join-Path (Get-CustomFlutterBinDir) 'flutter.bat'
-    if ((Test-Path -LiteralPath $flutterBat -PathType Leaf) -and (Test-DevConfigUserPathEntry -Directory (Get-CustomFlutterBinDir))) {
+function Test-CustomFlutterManagedInstalled {
+    $flutterBin = Get-CustomFlutterBinDir
+    $flutterBat = Join-Path $flutterBin 'flutter.bat'
+    if ((Test-Path -LiteralPath $flutterBat -PathType Leaf) -and (Test-DevConfigUserPathEntry -Directory $flutterBin)) {
         return $true
     }
-    $cmd = Get-Command 'flutter.bat' -CommandType Application -ErrorAction SilentlyContinue
-    return ($null -ne $cmd)
+    return $false
+}
+
+function Test-CustomFlutterInstalled {
+    if (Test-CustomFlutterManagedInstalled) { return $true }
+    $managedPrefix = (Get-CustomFlutterBinDir).TrimEnd('\') + '\'
+    foreach ($cmd in @(Get-Command 'flutter.bat' -CommandType Application -ErrorAction SilentlyContinue)) {
+        if ($cmd.Source -and -not $cmd.Source.StartsWith($managedPrefix, [System.StringComparison]::OrdinalIgnoreCase)) {
+            return $true
+        }
+    }
+    return $false
+}
+
+function Test-CustomFlutterRemoved {
+    return (-not (Test-Path -LiteralPath (Get-CustomFlutterRoot))) -and
+        (-not (Test-DevConfigUserPathEntry -Directory (Get-CustomFlutterBinDir)))
 }
 
 function Install-CustomFlutter {
     $feedUrl = 'https://storage.googleapis.com/flutter_infra_release/releases/releases_windows.json'
     Write-Host '  Querying official Google Flutter Windows release feed...' -ForegroundColor DarkGray
+    $previousProgress = $ProgressPreference
     $ProgressPreference = 'SilentlyContinue'
-    $feed = Invoke-RestMethod -Uri $feedUrl -UseBasicParsing -TimeoutSec 60
-    $stableHash = [string]$feed.current_release.stable
-    $release = @($feed.releases | Where-Object { $_.hash -eq $stableHash }) | Select-Object -First 1
-    if (-not $release) {
-        throw "Could not resolve stable Flutter Windows release from $feedUrl."
-    }
-
-    $zipUrl = "$($feed.base_url)/$($release.archive)"
-    $expectedHash = [string]$release.sha256
-    $zipPath = Join-Path $env:TEMP ("flutter-$($release.version)-" + [guid]::NewGuid().ToString('N') + '.zip')
-    $stageDir = Join-Path $env:TEMP ("flutter-extract-" + [guid]::NewGuid().ToString('N'))
-    $destRoot = Get-CustomFlutterRoot
-
     try {
-        Write-Host "  Downloading Flutter $($release.version) (large download -- several quiet minutes are normal)..." -ForegroundColor DarkGray
-        Invoke-WebRequest -Uri $zipUrl -OutFile $zipPath -UseBasicParsing -TimeoutSec 1800
+        $feed = Invoke-RestMethod -Uri $feedUrl -UseBasicParsing -TimeoutSec 60
+        $stableHash = [string]$feed.current_release.stable
+        $release = @($feed.releases | Where-Object { $_.hash -eq $stableHash }) | Select-Object -First 1
+        if (-not $release) {
+            throw "Could not resolve stable Flutter Windows release from $feedUrl."
+        }
 
-        if ($expectedHash) {
-            $actualHash = (Get-FileHash -LiteralPath $zipPath -Algorithm SHA256).Hash
-            if ($actualHash.ToLowerInvariant() -ne $expectedHash.ToLowerInvariant()) {
-                throw "Flutter archive SHA-256 mismatch (expected $expectedHash, got $actualHash)."
+        $zipUrl = "$($feed.base_url)/$($release.archive)"
+        $expectedHash = [string]$release.sha256
+        $zipPath = Join-Path $env:TEMP ("flutter-$($release.version)-" + [guid]::NewGuid().ToString('N') + '.zip')
+        $stageDir = Join-Path $env:TEMP ("flutter-extract-" + [guid]::NewGuid().ToString('N'))
+        $destRoot = Get-CustomFlutterRoot
+
+        try {
+            Write-Host "  Downloading Flutter $($release.version) (large download -- several quiet minutes are normal)..." -ForegroundColor DarkGray
+            Invoke-DevConfigWebRequest -Parameters @{ Uri = $zipUrl; OutFile = $zipPath; TimeoutSec = 1800 }
+
+            if ($expectedHash) {
+                $actualHash = (Get-FileHash -LiteralPath $zipPath -Algorithm SHA256).Hash
+                if ($actualHash.ToLowerInvariant() -ne $expectedHash.ToLowerInvariant()) {
+                    throw "Flutter archive SHA-256 mismatch (expected $expectedHash, got $actualHash)."
+                }
             }
-        }
 
-        Write-Host "  Extracting Flutter SDK to $destRoot..." -ForegroundColor DarkGray
-        Add-Type -AssemblyName System.IO.Compression.FileSystem
-        [System.IO.Compression.ZipFile]::ExtractToDirectory($zipPath, $stageDir)
+            Write-Host "  Extracting Flutter SDK to $destRoot..." -ForegroundColor DarkGray
+            Add-Type -AssemblyName System.IO.Compression.FileSystem
+            [System.IO.Compression.ZipFile]::ExtractToDirectory($zipPath, $stageDir)
 
-        $extractedFlutter = Join-Path $stageDir 'flutter'
-        if (-not (Test-Path -LiteralPath (Join-Path $extractedFlutter 'bin\flutter.bat') -PathType Leaf)) {
-            throw "Extracted Flutter archive did not contain 'flutter\bin\flutter.bat'."
-        }
+            $extractedFlutter = Join-Path $stageDir 'flutter'
+            if (-not (Test-Path -LiteralPath (Join-Path $extractedFlutter 'bin\flutter.bat') -PathType Leaf)) {
+                throw "Extracted Flutter archive did not contain 'flutter\bin\flutter.bat'."
+            }
 
-        if (Test-Path -LiteralPath $destRoot) {
-            Remove-Item -LiteralPath $destRoot -Recurse -Force
+            # Keep an existing SDK until the replacement is safely in place so a
+            # failed update never leaves the machine without Flutter.
+            $backupRoot = Join-Path (Split-Path -Parent $destRoot) ("flutter.previous-" + [guid]::NewGuid().ToString('N'))
+            $stashed = $false
+            try {
+                if (Test-Path -LiteralPath $destRoot) {
+                    Move-Item -LiteralPath $destRoot -Destination $backupRoot -ErrorAction Stop
+                    $stashed = $true
+                }
+                try {
+                    Move-Item -LiteralPath $extractedFlutter -Destination $destRoot -ErrorAction Stop
+                } catch {
+                    if ($stashed -and (Test-Path -LiteralPath $backupRoot) -and -not (Test-Path -LiteralPath $destRoot)) {
+                        Move-Item -LiteralPath $backupRoot -Destination $destRoot -ErrorAction SilentlyContinue
+                        $stashed = $false
+                    }
+                    throw
+                }
+                if ($stashed) {
+                    Remove-Item -LiteralPath $backupRoot -Recurse -Force -ErrorAction SilentlyContinue
+                    $stashed = $false
+                }
+            } finally {
+                # If the new SDK is in place, don't leave a backup copy behind.
+                if ($stashed -and (Test-Path -LiteralPath $destRoot) -and (Test-Path -LiteralPath $backupRoot)) {
+                    Remove-Item -LiteralPath $backupRoot -Recurse -Force -ErrorAction SilentlyContinue
+                }
+            }
+            Add-DevConfigUserPathEntry -Directory (Get-CustomFlutterBinDir)
+            Update-DevConfigSessionPath
+        } finally {
+            Remove-Item -LiteralPath $zipPath -Force -ErrorAction SilentlyContinue
+            Remove-Item -LiteralPath $stageDir -Recurse -Force -ErrorAction SilentlyContinue
         }
-        Move-Item -LiteralPath $extractedFlutter -Destination $destRoot
-        Add-DevConfigUserPathEntry -Directory (Get-CustomFlutterBinDir)
     } finally {
-        Remove-Item -LiteralPath $zipPath -Force -ErrorAction SilentlyContinue
-        Remove-Item -LiteralPath $stageDir -Recurse -Force -ErrorAction SilentlyContinue
+        $ProgressPreference = $previousProgress
     }
 }
 
@@ -183,6 +265,10 @@ function Test-CustomClassicContextMenu {
     } catch {
         return $false
     }
+}
+
+function Test-CustomClassicContextMenuRemoved {
+    return (-not (Test-Path -LiteralPath $Script:CustomClassicContextMenuRegRoot))
 }
 
 function Restart-CustomExplorer {
@@ -217,7 +303,7 @@ function Remove-CustomClassicContextMenu {
 }
 
 # ---------------------------------------------------------------------------
-# Helpers for WSL Comfort Shell & Local AI scenarios
+# Helpers for NVM, WSL Comfort Shell & Local AI scenarios
 # ---------------------------------------------------------------------------
 function Get-CustomRepoSrcRoot {
     # steps\ -> windows-dev-config\ -> src\
@@ -225,26 +311,296 @@ function Get-CustomRepoSrcRoot {
     return (Split-Path -Parent $wdcDir)
 }
 
+function Get-CustomSignature {
+    param([Parameter(Mandatory)] [string] $Text)
+    $sha = [System.Security.Cryptography.SHA256]::Create()
+    try {
+        $hash = $sha.ComputeHash([System.Text.Encoding]::UTF8.GetBytes($Text))
+    } finally {
+        $sha.Dispose()
+    }
+    return (([BitConverter]::ToString($hash) -replace '-', '').ToLowerInvariant())
+}
+
 function Get-CustomCompletionStampPath {
     param([Parameter(Mandatory)] [string] $Name)
     $dir = Join-Path $env:LOCALAPPDATA 'windevui.conf\completed'
-    if (-not (Test-Path -LiteralPath $dir)) {
-        New-Item -ItemType Directory -Path $dir -Force | Out-Null
-    }
     $safe = $Name -replace '[^a-zA-Z0-9._-]', '_'
     return (Join-Path $dir "$safe.done")
 }
 
 function Set-CustomCompletionStamp {
-    param([Parameter(Mandatory)] [string] $Name)
+    param(
+        [Parameter(Mandatory)] [string] $Name,
+        [string] $Signature = ''
+    )
     $stamp = Get-CustomCompletionStampPath -Name $Name
-    [System.IO.File]::WriteAllText($stamp, (Get-Date -Format 'o'), [System.Text.UTF8Encoding]::new($false))
+    $dir = Split-Path -Parent $stamp
+    if (-not (Test-Path -LiteralPath $dir)) {
+        New-Item -ItemType Directory -Path $dir -Force | Out-Null
+    }
+    $text = if ($Signature) { "$Signature`n$(Get-Date -Format 'o')" } else { Get-Date -Format 'o' }
+    [System.IO.File]::WriteAllText($stamp, $text, [System.Text.UTF8Encoding]::new($false))
 }
 
 function Test-CustomCompletionStamp {
-    param([Parameter(Mandatory)] [string] $Name)
+    param(
+        [Parameter(Mandatory)] [string] $Name,
+        [string] $Signature = ''
+    )
     $stamp = Get-CustomCompletionStampPath -Name $Name
-    return (Test-Path -LiteralPath $stamp)
+    if (-not (Test-Path -LiteralPath $stamp -PathType Leaf)) { return $false }
+    if (-not $Signature) { return $true }
+    try {
+        $lines = [System.IO.File]::ReadAllLines($stamp)
+        return ($lines.Count -gt 0 -and ([string]$lines[0]).Trim() -eq $Signature)
+    } catch {
+        return $false
+    }
+}
+
+function Get-CustomNvmExe {
+    Update-DevConfigSessionPath
+    $nvmCmd = Get-Command 'nvm.exe' -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($nvmCmd) { return $nvmCmd.Source }
+    $candidates = @(
+        (Join-Path $env:APPDATA 'nvm\nvm.exe'),
+        (Join-Path $env:LOCALAPPDATA 'nvm\nvm.exe'),
+        (Join-Path $env:ProgramFiles 'nvm\nvm.exe')
+    )
+    return ($candidates | Where-Object { $_ -and (Test-Path -LiteralPath $_ -PathType Leaf) } | Select-Object -First 1)
+}
+
+function Test-CustomNvmNodeLts {
+    $nvmExe = Get-CustomNvmExe
+    if (-not $nvmExe) { return $false }
+    try {
+        $result = Invoke-DevConfigNativeCommand -FilePath $nvmExe -Arguments @('current') -TimeoutSeconds 60
+    } catch {
+        return $false
+    }
+    if ($null -eq $result -or $result.ExitCode -ne 0) { return $false }
+    $lines = @(([string]$result.Output) -split '\r?\n' | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+    $activeVersion = @($lines | Where-Object { $_ -match '^v?\d+(\.\d+)+$' }) | Select-Object -First 1
+    if (-not $activeVersion) { return $false }
+    $npm = Get-Command 'npm.cmd' -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+    return ($null -ne $npm)
+}
+
+function Install-CustomNvmNodeLts {
+    $nvmExe = Get-CustomNvmExe
+    if (-not $nvmExe) {
+        throw 'nvm.exe not found on PATH after installing nvm for Windows.'
+    }
+    $r1 = Invoke-DevConfigNativeCommand -FilePath $nvmExe -Arguments @('install', 'lts') -TimeoutSeconds 600
+    if ($r1.ExitCode -ne 0) {
+        Write-Host $r1.Output
+        throw "nvm install lts failed with exit code $($r1.ExitCode)."
+    }
+    $r2 = Invoke-DevConfigNativeCommand -FilePath $nvmExe -Arguments @('use', 'lts') -TimeoutSeconds 120
+    if ($r2.ExitCode -ne 0) {
+        Write-Host $r2.Output
+        throw "nvm use lts failed with exit code $($r2.ExitCode)."
+    }
+    Update-DevConfigSessionPath
+}
+
+function Get-CustomWslDistros {
+    if (-not (Get-Command 'wsl.exe' -CommandType Application -ErrorAction SilentlyContinue)) {
+        return @()
+    }
+    $previousUtf8 = [Environment]::GetEnvironmentVariable('WSL_UTF8', 'Process')
+    try {
+        [Environment]::SetEnvironmentVariable('WSL_UTF8', '1', 'Process')
+        $result = Invoke-DevConfigNativeCommand -FilePath 'wsl.exe' -Arguments @('--list', '--quiet') -TimeoutSeconds 60
+        if ($null -eq $result -or $result.ExitCode -ne 0) { return @() }
+        return @(([string]$result.Output) -split '\r?\n' |
+            ForEach-Object { ($_ -replace "`0", '').Trim() } |
+            Where-Object { $_ })
+    } catch {
+        return @()
+    } finally {
+        [Environment]::SetEnvironmentVariable('WSL_UTF8', $previousUtf8, 'Process')
+    }
+}
+
+function Get-CustomWslComfortDistro {
+    param([hashtable] $Options = @{})
+    $wanted = if ($Options -and $Options.ContainsKey('Distro') -and $Options['Distro']) { [string]$Options['Distro'] } else { '' }
+    $distros = @(Get-CustomWslDistros)
+    if ($wanted) {
+        if ($wanted -notlike 'Ubuntu*') { return $null }
+        if ($distros -contains $wanted) { return $wanted }
+        return $null
+    }
+    return ($distros | Where-Object { $_ -like 'Ubuntu*' } | Select-Object -First 1)
+}
+
+function Get-CustomWslComfortSignature {
+    param([hashtable] $Options = @{})
+    $parts = foreach ($key in @('Distro', 'Shell', 'NoPrompt', 'NoTools', 'NoBrew', 'NoShims')) {
+        $value = if ($Options -and $Options.ContainsKey($key)) { $Options[$key] } else { $null }
+        if ($value -is [bool]) { $value = [string]$value }
+        "$key=$([string]$value)"
+    }
+    return (Get-CustomSignature -Text (@($parts) -join '|'))
+}
+
+function Get-CustomWslComfortFragmentFiles {
+    $fragmentsDir = Join-Path $env:LOCALAPPDATA 'Microsoft\Windows Terminal\Fragments\ComfortShell'
+    if (-not (Test-Path -LiteralPath $fragmentsDir)) { return @() }
+    return @(Get-ChildItem -LiteralPath $fragmentsDir -Filter 'comfort-shell-*.fragment.json' -File -ErrorAction SilentlyContinue)
+}
+
+function Get-CustomWslComfortFontRegistryMatches {
+    $regPath = 'HKCU:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Fonts'
+    $props = Get-ItemProperty -Path $regPath -ErrorAction SilentlyContinue
+    if (-not $props) { return @() }
+    $names = @()
+    foreach ($prop in $props.PSObject.Properties) {
+        if ($prop.Name -in @('PSPath', 'PSParentPath', 'PSChildName', 'PSDrive', 'PSProvider')) { continue }
+        $value = [string]$prop.Value
+        if ($value -like '*\CascadiaCodeNF.ttf' -or $value -like '*\CascadiaMonoNF.ttf') {
+            $names += $prop.Name
+        }
+    }
+    return $names
+}
+
+function Test-CustomWslComfortState {
+    param([hashtable] $Options = @{})
+    $distro = Get-CustomWslComfortDistro -Options $Options
+    if (-not $distro) { return $false }
+
+    $shell = if ($Options -and $Options.ContainsKey('Shell') -and [string]$Options['Shell'] -eq 'bash') { 'bash' } else { 'zsh' }
+    $rcName = if ($shell -eq 'bash') { '.bashrc' } else { '.zshrc' }
+    # Keep the probe free of double quotes so Windows PowerShell 5.1 passes it as one argument.
+    $probe = "if grep -qs '# >>> comfort-shell >>>' ~/$rcName /etc/skel/$rcName; then echo COMFORT_SHELL_OK; fi"
+
+    $previousUtf8 = [Environment]::GetEnvironmentVariable('WSL_UTF8', 'Process')
+    try {
+        [Environment]::SetEnvironmentVariable('WSL_UTF8', '1', 'Process')
+        $probeResult = Invoke-DevConfigNativeCommand -FilePath 'wsl.exe' `
+            -Arguments @('-d', $distro, '--', 'bash', '--noprofile', '--norc', '-c', $probe) -TimeoutSeconds 120
+    } catch {
+        return $false
+    } finally {
+        [Environment]::SetEnvironmentVariable('WSL_UTF8', $previousUtf8, 'Process')
+    }
+    if ($null -eq $probeResult -or $probeResult.ExitCode -ne 0) { return $false }
+    if ((([string]$probeResult.Output) -replace "`0", '') -notmatch 'COMFORT_SHELL_OK') { return $false }
+
+    $slug = (($distro -replace '[^a-zA-Z0-9]+', '-').Trim('-')).ToLowerInvariant()
+    if ([string]::IsNullOrWhiteSpace($slug)) { $slug = 'default' }
+    $fragmentFile = Join-Path (Join-Path $env:LOCALAPPDATA 'Microsoft\Windows Terminal\Fragments\ComfortShell') "comfort-shell-$slug.fragment.json"
+    if (-not (Test-Path -LiteralPath $fragmentFile -PathType Leaf)) { return $false }
+    try {
+        $fragment = Get-Content -LiteralPath $fragmentFile -Raw -Encoding UTF8 | ConvertFrom-Json
+        $matchingProfile = @($fragment.profiles | Where-Object {
+            $_.PSObject.Properties['commandline'] -and [string]$_.commandline -eq "wsl.exe -d $distro"
+        })
+        if ($matchingProfile.Count -eq 0) { return $false }
+    } catch {
+        return $false
+    }
+
+    $fontsDir = Join-Path $env:LOCALAPPDATA 'Microsoft\Windows\Fonts'
+    $regValueNames = @()
+    $props = Get-ItemProperty -Path 'HKCU:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Fonts' -ErrorAction SilentlyContinue
+    if ($props) {
+        $regValueNames = @($props.PSObject.Properties |
+            Where-Object { $_.Name -notin @('PSPath', 'PSParentPath', 'PSChildName', 'PSDrive', 'PSProvider') } |
+            ForEach-Object { [string]$_.Value })
+    }
+    foreach ($fontFile in @('CascadiaCodeNF.ttf', 'CascadiaMonoNF.ttf')) {
+        if (-not (Test-Path -LiteralPath (Join-Path $fontsDir $fontFile) -PathType Leaf)) { return $false }
+        if (@($regValueNames | Where-Object { $_ -like "*$fontFile" }).Count -eq 0) { return $false }
+    }
+    return $true
+}
+
+function Remove-CustomWslComfort {
+    foreach ($fragment in @(Get-CustomWslComfortFragmentFiles)) {
+        Remove-Item -LiteralPath $fragment.FullName -Force -ErrorAction SilentlyContinue
+    }
+    $fragmentsDir = Join-Path $env:LOCALAPPDATA 'Microsoft\Windows Terminal\Fragments\ComfortShell'
+    if ((Test-Path -LiteralPath $fragmentsDir) -and
+        @(Get-ChildItem -LiteralPath $fragmentsDir -Force -ErrorAction SilentlyContinue).Count -eq 0) {
+        Remove-Item -LiteralPath $fragmentsDir -Force -ErrorAction SilentlyContinue
+    }
+    foreach ($settingsPath in @(
+        (Join-Path $env:LOCALAPPDATA 'Packages\Microsoft.WindowsTerminal_8wekyb3d8bbwe\LocalState\settings.json'),
+        (Join-Path $env:LOCALAPPDATA 'Packages\Microsoft.WindowsTerminalPreview_8wekyb3d8bbwe\LocalState\settings.json'),
+        (Join-Path $env:LOCALAPPDATA 'Packages\Microsoft.WindowsTerminalCanary_8wekyb3d8bbwe\LocalState\settings.json'),
+        (Join-Path $env:LOCALAPPDATA 'Microsoft\Windows Terminal\settings.json')
+    )) {
+        if (Test-Path -LiteralPath $settingsPath) {
+            try { (Get-Item -LiteralPath $settingsPath).LastWriteTime = Get-Date } catch {}
+        }
+    }
+
+    $regPath = 'HKCU:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Fonts'
+    foreach ($name in @(Get-CustomWslComfortFontRegistryMatches)) {
+        Remove-ItemProperty -Path $regPath -Name $name -ErrorAction SilentlyContinue
+    }
+    $fontsDir = Join-Path $env:LOCALAPPDATA 'Microsoft\Windows\Fonts'
+    foreach ($fontFile in @('CascadiaCodeNF.ttf', 'CascadiaMonoNF.ttf')) {
+        $path = Join-Path $fontsDir $fontFile
+        if (Test-Path -LiteralPath $path) {
+            Remove-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue
+        }
+    }
+    Remove-ItemProperty -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\RunOnce' -Name 'ComfortShellResume' -ErrorAction SilentlyContinue
+    $stamp = Get-CustomCompletionStampPath -Name 'wsl-comfort'
+    if (Test-Path -LiteralPath $stamp) {
+        Remove-Item -LiteralPath $stamp -Force -ErrorAction SilentlyContinue
+    }
+}
+
+function Test-CustomWslComfortRemoved {
+    if (@(Get-CustomWslComfortFragmentFiles).Count -gt 0) { return $false }
+    if (@(Get-CustomWslComfortFontRegistryMatches).Count -gt 0) { return $false }
+    $fontsDir = Join-Path $env:LOCALAPPDATA 'Microsoft\Windows\Fonts'
+    foreach ($fontFile in @('CascadiaCodeNF.ttf', 'CascadiaMonoNF.ttf')) {
+        if (Test-Path -LiteralPath (Join-Path $fontsDir $fontFile)) { return $false }
+    }
+    if (Test-Path -LiteralPath (Get-CustomCompletionStampPath -Name 'wsl-comfort')) { return $false }
+    $runOnce = Get-ItemProperty -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\RunOnce' -ErrorAction SilentlyContinue
+    if ($runOnce -and $runOnce.PSObject.Properties['ComfortShellResume']) { return $false }
+    return $true
+}
+
+function Get-CustomAiScenarioSignature {
+    param([Parameter(Mandatory)] [hashtable] $Item)
+    $parts = @("id=$([string]$Item['Id'])")
+    foreach ($key in @('Backend', 'Runtime', 'RequireTriton')) {
+        $value = if ($Item.ContainsKey($key)) { $Item[$key] } else { $null }
+        if ($value -is [bool]) { $value = [string]$value }
+        $parts += "$key=$([string]$value)"
+    }
+    return (Get-CustomSignature -Text ($parts -join '|'))
+}
+
+$Script:CustomWingetInitialized = $false
+$Script:CustomWingetPackages = @(
+    @{ Name = 'ClaudeCode'; DisplayName = 'Claude Code';  Id = 'Anthropic.ClaudeCode'; Large = $false }
+    @{ Name = 'Codex';      DisplayName = 'Codex CLI';    Id = 'OpenAI.Codex';         Large = $false }
+    @{ Name = 'OpenCode';   DisplayName = 'OpenCode CLI'; Id = 'Anomaly.OpenCode';     Large = $false }
+    @{ Name = 'T3Code';     DisplayName = 'T3 Code';      Id = 'T3Tools.T3Code';       Large = $false }
+    @{ Name = 'Cursor';     DisplayName = 'Cursor';       Id = 'Anysphere.Cursor';     Large = $true  }
+    @{ Name = 'Zed';        DisplayName = 'Zed';          Id = 'ZedIndustries.Zed';    Large = $false }
+)
+
+function Initialize-CustomWinget {
+    if ($Script:CustomWingetInitialized) { return }
+    Initialize-DevConfigWinGet
+    try {
+        Confirm-DevConfigWinGetReady
+    } catch {
+        if (-not $Script:DevConfigWingetSourceFailure) { throw }
+        Write-Host "  $Script:DevConfigWingetSourceFailure" -ForegroundColor Yellow
+    }
+    $Script:CustomWingetInitialized = $true
 }
 
 function Invoke-CustomExtrasPhase {
@@ -256,19 +612,29 @@ function Invoke-CustomExtrasPhase {
     if ($Script:DevConfigAction -eq 'Uninstall') {
         $steps = @(
             New-DevConfigStep -Name 'Bun' -Description 'Uninstall Bun (~/.bun and PATH)' -BestEffort `
-                -Check { -not (Test-CustomBunInstalled) } `
+                -Check { Test-CustomBunRemoved } `
                 -Apply { Uninstall-CustomBun }
             New-DevConfigStep -Name 'Flutter' -Description 'Uninstall Flutter SDK (%LOCALAPPDATA%\flutter and PATH)' -BestEffort `
-                -Check { -not (Test-CustomFlutterInstalled) } `
+                -Check { Test-CustomFlutterRemoved } `
                 -Apply { Uninstall-CustomFlutter }
+            foreach ($pkg in $Script:CustomWingetPackages) {
+                New-DevConfigStep -Name $pkg.Name -Description "Uninstall $($pkg.DisplayName) ($($pkg.Id))" -BestEffort `
+                    -Check { param($Id) Invoke-DevConfigPackageCleanup -Ids @($Id) -CheckOnly } `
+                    -Apply { param($Id) Invoke-DevConfigPackageCleanup -Ids @($Id) } `
+                    -ArgumentList @($pkg.Id)
+            }
             New-DevConfigStep -Name 'ClassicContextMenu' -Description 'Restore Windows 11 modern right-click context menu' -BestEffort `
-                -Check { -not (Test-CustomClassicContextMenu) } `
+                -Check { Test-CustomClassicContextMenuRemoved } `
                 -Apply { Remove-CustomClassicContextMenu }
+            New-DevConfigStep -Name 'WslComfortShell' -Description 'Remove WSL Comfort Shell Terminal profile, fonts, and resume entry' -BestEffort `
+                -Check { Test-CustomWslComfortRemoved } `
+                -Apply { Remove-CustomWslComfort }
         )
         Invoke-DevConfigSteps -Steps $steps
         return
     }
 
+    $wslComfortSignature = Get-CustomWslComfortSignature -Options $WslComfortOptions
     $steps = @(
         New-DevConfigStep -Name 'Bun' -Description 'Install Bun via official installer (https://bun.sh/install.ps1)' -BestEffort `
             -Check { Test-CustomBunInstalled } `
@@ -276,13 +642,33 @@ function Invoke-CustomExtrasPhase {
         New-DevConfigStep -Name 'Flutter' -Description 'Install latest stable Flutter SDK from Google releases' -BestEffort `
             -Check { Test-CustomFlutterInstalled } `
             -Apply { Install-CustomFlutter }
+        foreach ($pkg in $Script:CustomWingetPackages) {
+            New-DevConfigStep -Name $pkg.Name -Description "winget install $($pkg.Id)" -BestEffort `
+                -Check {
+                    param($Id)
+                    Initialize-CustomWinget
+                    Test-DevConfigWingetPackageInstalled -Id $Id
+                } `
+                -Apply {
+                    param($Id, $Large)
+                    Initialize-CustomWinget
+                    if ($Large) { Write-Host '  (Large download -- several quiet minutes here are normal.)' -ForegroundColor DarkGray }
+                    Install-DevConfigWingetPackage -Id $Id
+                    Wait-DevConfigWingetPackageSettled -Id $Id
+                } `
+                -ArgumentList @($pkg.Id, [bool]$pkg.Large)
+        }
         New-DevConfigStep -Name 'ClassicContextMenu' -Description 'Enable classic Windows 10 right-click context menu' -BestEffort `
             -Check { Test-CustomClassicContextMenu } `
             -Apply { Set-CustomClassicContextMenu }
         New-DevConfigStep -Name 'WslComfortShell' -Description 'Configure WSL Comfort Shell (zsh/bash, Starship, CLI tools)' -BestEffort `
-            -Check { Test-CustomCompletionStamp -Name 'wsl-comfort' } `
+            -Check {
+                param($Opts, $Signature)
+                if (-not (Test-CustomCompletionStamp -Name 'wsl-comfort' -Signature $Signature)) { return $false }
+                return (Test-CustomWslComfortState -Options $Opts)
+            } `
             -Apply {
-                param($Opts)
+                param($Opts, $Signature)
                 $srcRoot = Get-CustomRepoSrcRoot
                 $installer = Join-Path $srcRoot 'wsl-comfort\install.ps1'
                 if (-not (Test-Path -LiteralPath $installer)) {
@@ -300,9 +686,16 @@ function Invoke-CustomExtrasPhase {
                 if ($Opts -and $Opts['NoShims'])  { $bootstrapArgs += '--no-shims' }
                 if ($bootstrapArgs.Count -gt 0) { $invokeParams['BootstrapArgs'] = $bootstrapArgs }
                 & $installer @invokeParams
-                Set-CustomCompletionStamp -Name 'wsl-comfort'
+                if (-not (Test-CustomWslComfortState -Options $Opts)) {
+                    throw 'WSL Comfort setup did not complete. WSL may need a reboot or distro setup may have stopped; run setup again.'
+                }
+                Set-CustomCompletionStamp -Name 'wsl-comfort' -Signature $Signature
             } `
-            -ArgumentList @($WslComfortOptions)
+            -ArgumentList @($WslComfortOptions, $wslComfortSignature)
+
+        New-DevConfigStep -Name 'NvmNodeLts' -Description 'Install & activate Node.js LTS via nvm' `
+            -Check { Test-CustomNvmNodeLts } `
+            -Apply { Install-CustomNvmNodeLts }
     )
 
     foreach ($scenario in $AiScenarios) {
@@ -310,13 +703,14 @@ function Invoke-CustomExtrasPhase {
         $scenarioId = [string]$scenario['Id']
         $stepName = "Ai_$($scenarioId -replace '[^a-zA-Z0-9]', '_')"
         $stampName = "ai-$scenarioId"
+        $scenarioSignature = Get-CustomAiScenarioSignature -Item $scenario
         $steps += New-DevConfigStep -Name $stepName -Description "Install AI workload: $scenarioId" -BestEffort `
             -Check {
-                param($Item, $Stamp)
-                Test-CustomCompletionStamp -Name $Stamp
+                param($Item, $Stamp, $Signature)
+                Test-CustomCompletionStamp -Name $Stamp -Signature $Signature
             } `
             -Apply {
-                param($Item, $Stamp)
+                param($Item, $Stamp, $Signature)
                 $srcRoot = Get-CustomRepoSrcRoot
                 $id = [string]$Item['Id']
                 $installer = Join-Path $srcRoot "Workloads\$id\install.ps1"
@@ -339,9 +733,9 @@ function Invoke-CustomExtrasPhase {
                     $invokeParams['RequireTriton'] = $true
                 }
                 & $installer @invokeParams
-                Set-CustomCompletionStamp -Name $Stamp
+                Set-CustomCompletionStamp -Name $Stamp -Signature $Signature
             } `
-            -ArgumentList @($scenario, $stampName)
+            -ArgumentList @($scenario, $stampName, $scenarioSignature)
     }
 
     Invoke-DevConfigSteps -Steps $steps

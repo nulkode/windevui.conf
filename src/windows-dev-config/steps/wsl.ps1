@@ -66,7 +66,7 @@ function Update-DevConfigWslRuntime {
     Write-Host '  Updating WSL (wsl --update)...' -ForegroundColor DarkCyan
 
     foreach ($arguments in @(@('--update'), @('--update', '--web-download'))) {
-        $exitCode = Get-DevConfigWslExitCode -Arguments $arguments -TimeoutSeconds 900
+        $exitCode = Get-DevConfigWslExitCode -Arguments $arguments -TimeoutSeconds 1800
         if ($exitCode -eq 0 -and (Test-DevConfigWslRuntimeCurrent)) {
             return $true
         }
@@ -84,7 +84,7 @@ function Install-DevConfigWslComponents {
             Write-Host 'Installing WSL platform components (wsl --install --no-distribution)...'
             Write-Host '(A separate WSL window may pop up briefly -- that is normal. This can take a few minutes.)' -ForegroundColor DarkGray
             # No -NoNewWindow: wsl's install bootstrap needs a real console to run against.
-            $exitCode = Invoke-DevConfigProcess -FilePath 'wsl.exe' -Arguments @('--install', '--no-distribution') -TimeoutSeconds 900
+            $exitCode = Invoke-DevConfigProcess -FilePath 'wsl.exe' -Arguments @('--install', '--no-distribution') -TimeoutSeconds 1800
             if ($exitCode -eq 3010 -or $exitCode -eq 1641) {
                 Write-Host 'WSL components installed; a reboot is required to activate them.'
                 $Script:DevConfigWslRestartSignalled = $true
@@ -109,7 +109,7 @@ function Install-DevConfigWslComponents {
 function Enable-DevConfigWslFeatures {
     foreach ($feature in @('VirtualMachinePlatform', 'Microsoft-Windows-Subsystem-Linux')) {
         Write-Host "  Turning on the $feature Windows feature..." -ForegroundColor DarkCyan
-        $exitCode = Invoke-DevConfigProcess -FilePath 'dism.exe' -NoNewWindow -TimeoutSeconds 1200 -Arguments @(
+        $exitCode = Invoke-DevConfigProcess -FilePath 'dism.exe' -NoNewWindow -TimeoutSeconds 1800 -Arguments @(
             '/online', '/enable-feature', "/featurename:$feature", '/all', '/norestart', '/quiet'
         )
         # 3010 is "enabled, restart required", which is the expected outcome here.
@@ -214,7 +214,7 @@ function Invoke-DevConfigWslUbuntuInstall {
     Invoke-DevConfigRetry -Name "wsl $($Arguments -join ' ')" -MaxAttempts $MaxAttempts -ScriptBlock {
         Write-Host "Downloading and installing Ubuntu (wsl $($Arguments -join ' '))..."
         Write-Host '(A separate WSL window may pop up briefly -- that is normal. This can take a few minutes.)' -ForegroundColor DarkGray
-        $exitCode = Invoke-DevConfigProcess -FilePath 'wsl.exe' -Arguments $Arguments -TimeoutSeconds 1200
+        $exitCode = Invoke-DevConfigProcess -FilePath 'wsl.exe' -Arguments $Arguments -TimeoutSeconds 1800
         if ($exitCode -ne 0) {
             throw "wsl $($Arguments -join ' ') failed with exit code $exitCode"
         }

@@ -111,9 +111,12 @@ if (($Action -ne 'Uninstall' -and $packages.Count -gt 0) -or ($Action -eq 'Unins
     $phases += $pkgPhase
 }
 
-# Community/Extra packages (Bun, Flutter) & Classic Context Menu
+# Community/Extra packages (Bun, Flutter, AI Coding Agents), nvm Node LTS bootstrap, & Classic Context Menu
 $customPreSteps = @()
 foreach ($ep in $extraPackages) { $customPreSteps += $ep }
+if ($Action -ne 'Uninstall' -and ($devExtras -contains 'TypeScriptCompiler') -and ($packages -contains 'nvmForNode') -and ($packages -notcontains 'NodeJS')) {
+    $customPreSteps += 'NvmNodeLts'
+}
 foreach ($ee in $explorerExtras) { $customPreSteps += $ee }
 
 if ($customPreSteps.Count -gt 0) {
@@ -246,7 +249,7 @@ if ($Action -ne 'Uninstall' -and $fontSteps.Count -gt 0) {
 
 # Theme & Windows Terminal (granular Uninstall mapping prevents wiping Terminal when only DarkTheme is unchecked)
 if ($terminalSteps.Count -gt 0) {
-    $termStepNames = if ($Action -eq 'Uninstall') {
+    $termStepNames = @(if ($Action -eq 'Uninstall') {
         $mapped = @()
         if ($terminalSteps -contains 'DarkTheme') {
             $mapped += @('AppsThemeReset', 'SystemThemeReset')
@@ -257,7 +260,7 @@ if ($terminalSteps.Count -gt 0) {
         $mapped
     } else {
         $terminalSteps
-    }
+    })
     if ($termStepNames.Count -gt 0) {
         $phases += @{
             File      = 'terminal.ps1'
@@ -289,11 +292,11 @@ if ($copilotSteps.Count -gt 0) {
         WinSkillsMarketplace = 'WinSkillsMarketplaceCleanup'
         WinUITemplates       = 'WinUITemplatesCleanup'
     }
-    $copStepNames = if ($Action -eq 'Uninstall') {
+    $copStepNames = @(if ($Action -eq 'Uninstall') {
         @($copilotSteps | Where-Object { $copMap.ContainsKey($_) } | ForEach-Object { $copMap[$_] })
     } else {
         $copilotSteps
-    }
+    })
     if ($copStepNames.Count -gt 0) {
         $phases += @{
             File      = 'copilot.ps1'
@@ -331,14 +334,14 @@ if ($Action -ne 'Uninstall' -and $aiScenariosRaw.Count -gt 0) {
 # Note: steps/wsl.ps1 only defines WslComponents and WslUbuntu on Install (WslFirstRun is
 # applied inside Install-DevConfigUbuntu), and WslFirstRunReset + WslCleanup on Uninstall.
 if ($wslSteps.Count -gt 0) {
-    $wslStepNames = if ($Action -eq 'Uninstall') {
+    $wslStepNames = @(if ($Action -eq 'Uninstall') {
         $mapped = @()
         if ($wslSteps -contains 'WslFirstRun') { $mapped += 'WslFirstRunReset' }
         if (($wslSteps -contains 'WslComponents') -or ($wslSteps -contains 'WslUbuntu')) { $mapped += 'WslCleanup' }
         $mapped
     } else {
         @($wslSteps | Where-Object { $_ -in @('WslComponents', 'WslUbuntu') })
-    }
+    })
     if ($wslStepNames.Count -gt 0) {
         $phases += @{
             File      = 'wsl.ps1'
@@ -351,11 +354,13 @@ if ($wslSteps.Count -gt 0) {
 }
 
 # WSL Comfort Shell runs right after WSL + Ubuntu is ready.
-if ($Action -ne 'Uninstall' -and $enableWslComfort) {
+# On Uninstall it removes the Windows-side Terminal profile, fonts, and resume state.
+if ($enableWslComfort) {
     $phases += @{
         File       = 'custom-extras.ps1'
         Function   = 'Invoke-CustomExtrasPhase'
         Title      = 'WSL Comfort Shell'
+        Uninstall  = $true
         Steps      = @('WslComfortShell')
         Parameters = @{ WslComfortOptions = $wslComfortOptions }
     }
