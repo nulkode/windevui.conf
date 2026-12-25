@@ -44,10 +44,6 @@ function Invoke-RegistrySystemPhase {
     if ($Script:DevConfigAction -eq 'Partial') {
         $tweaks = @($tweaks | Where-Object { $_.Name -eq 'LongPaths' })
     }
-    # Windows Sudo (inline mode) requires Windows 11 24H2 (build 26100) or later.
-    if ($Script:DevConfigAction -ne 'Uninstall' -and [System.Environment]::OSVersion.Version.Build -lt 26100) {
-        $tweaks = @($tweaks | Where-Object { $_.Name -ne 'Sudo' })
-    }
 
     $steps = foreach ($tweak in $tweaks) {
         New-DevConfigRegistryStep -Setting $tweak -Reset:($Script:DevConfigAction -eq 'Uninstall')
