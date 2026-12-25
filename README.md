@@ -4,7 +4,7 @@
 
 Visual Windows 11 developer environment configurator built on [microsoft/WindowsDeveloperConfig](https://github.com/microsoft/WindowsDeveloperConfig).
 
-![windevui.conf main workloads view](docs/screenshots/workloads-hero.png)
+![windevui.conf main workloads view](doc/screenshots/workloads-hero.png)
 
 </div>
 
@@ -38,13 +38,13 @@ Unattended run with an exported config:
 <table>
   <tr>
     <td width="50%" valign="top">
-      <img src="docs/screenshots/workloads-languages.png" alt="Languages and Runtimes" />
+      <img src="doc/screenshots/workloads-languages.png" alt="Languages and Runtimes" />
       <br />
       <strong>Languages &amp; Runtimes</strong><br />
       Python + uv, Node/nvm + TypeScript, Bun, .NET 10, Go, Rust, Java, PHP, PowerShell, SQL, and Flutter.
     </td>
     <td width="50%" valign="top">
-      <img src="docs/screenshots/workloads-local-ai.png" alt="Local AI and GPU Tooling" />
+      <img src="doc/screenshots/workloads-local-ai.png" alt="Local AI and GPU Tooling" />
       <br />
       <strong>Local AI &amp; GPU Tooling</strong><br />
       Hardware-detected PyTorch, CUDA, ROCm, Intel OpenVINO, Ollama, llama.cpp, and Foundry Local.
@@ -52,13 +52,13 @@ Unattended run with an exported config:
   </tr>
   <tr>
     <td width="50%" valign="top">
-      <img src="docs/screenshots/windows-settings.png" alt="Windows Settings" />
+      <img src="doc/screenshots/windows-settings.png" alt="Windows Settings" />
       <br />
       <strong>Windows Settings</strong><br />
       Toggle Developer Mode, inline Sudo, Long Paths, File Explorer defaults, classic context menu, and taskbar policies individually.
     </td>
     <td width="50%" valign="top">
-      <img src="docs/screenshots/terminal-wsl.png" alt="Terminal and WSL" />
+      <img src="doc/screenshots/terminal-wsl.png" alt="Terminal and WSL" />
       <br />
       <strong>Terminal &amp; WSL</strong><br />
       Dark Mode, PowerShell 7 default profile, Cascadia Nerd Fonts, Oh My Posh, WSL + Ubuntu, and WSL Comfort Shell.
