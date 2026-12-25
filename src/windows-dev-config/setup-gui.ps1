@@ -93,7 +93,7 @@ if (-not $localUi -or -not (Test-Path -LiteralPath $localUi)) {
         $selBackup = [System.IO.File]::ReadAllText($savedSel, [System.Text.Encoding]::UTF8)
     }
 
-    $zipPath    = Join-Path $env:TEMP ("windevui-$Ref-" + [guid]::NewGuid().ToString('N') + '.zip')
+    $zipPath    = Join-Path $env:TEMP ("windevui-" + [guid]::NewGuid().ToString('N') + '.zip')
     $extractTmp = Join-Path $env:TEMP ("windevui-extract-" + [guid]::NewGuid().ToString('N'))
 
     Write-Host "Downloading windevui.conf ($Repo @ $Ref)..." -ForegroundColor Cyan
